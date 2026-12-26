@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.96 — 2026-12-26
+
+Cables no longer get left behind when the boat sails, and a Surface Runner that was stuck drives again. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the guest's game could remove the boat's built-in battery by mistake. The boat then sailed away from its own sockets, and the cables in them were stretched across the world
+- Fix: a Surface Runner with fuel did not move, even after a restart. Take the wheel and it drives again
+- Fix: a cable too short to reach its socket was plugged in and pulled out again every time the world loaded
+
 ## 0.2.95 — 2026-12-26
 
 Things dropped in the water float for both players, the guest no longer crashes when the host flies the photo drone, and your things follow when you save into a new slot. Still a beta for 2 players; feedback is very welcome.

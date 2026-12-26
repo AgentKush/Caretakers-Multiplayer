@@ -2298,6 +2298,14 @@ function M.tick()
                         log("båt %s: jag kör, jag styr (gas %.3f roder %.3f)", key,
                             control(actor, "GetThrottleActual"), control(actor, "GetSteeringActual"))
                     end
+                    -- A Runner saved with its drivetrain off by versions up to 0.2.95 (power.lua MS.synced).
+                    pcall(function()
+                        local dt = actor:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageVehicleDrivetrainComponent"))
+                        if dt and dt:IsValid() and dt:GetDesiredModuleState() == 0 then
+                            dt:SetDesiredModuleState(2)
+                            log("båt %s: drivlinan var avstängd, slås på", key)
+                        end
+                    end)
                     local r = remote[key]
                     if peerAuthority[key] == true and r and r.throttle then
                         catchup[key] = { throttle = r.throttle, steer = r.steer or 0, untilT = now() + CATCHUP_SECONDS,

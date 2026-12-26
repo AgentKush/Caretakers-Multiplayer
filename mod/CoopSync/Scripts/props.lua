@@ -1906,7 +1906,9 @@ local IDENT_RADIUS = 300
 local IDENT_RADIUS_ZERO = 1500
 -- An extender does not roll: a guest's own extender without an id, taken away, removed
 -- the host's saved extenders 7 and 14 m off with their cables (player log 2026-12-22).
-local IDENT_RADIUS_EXTENDER = 100
+-- Nor does any other module: a battery the host built and took away before it had an id
+-- removed the guest's own built-in boat battery 14.6 m off (report 20261226-184850-5643).
+local IDENT_RADIUS_MODULE = 100
 local function resolveIdent(id, pc, tag, x, y, z, quiet)
     local className, item = (tag or ""):match("^@([^@]+)@(.+)$")
     x, y, z = tonumber(x), tonumber(y), tonumber(z)
@@ -1920,8 +1922,8 @@ local function resolveIdent(id, pc, tag, x, y, z, quiet)
         return nil
     end
     local radius = isZero(id) and IDENT_RADIUS_ZERO or IDENT_RADIUS
-    if isZero(id) and className:find("BP_Cable_Extender", 1, true) then
-        radius = IDENT_RADIUS_EXTENDER
+    if isZero(id) and (className:find("BP_Cable_Extender", 1, true) or className:find("^BP_Module_")) then
+        radius = IDENT_RADIUS_MODULE
     end
     local best, bestD = nil, radius * radius
     local nearD = math.huge
@@ -1937,7 +1939,7 @@ local function resolveIdent(id, pc, tag, x, y, z, quiet)
                 -- A placed level actor has the same path id in both games, so the peer's
                 -- thing without one is never it: a guest's extender being built went as
                 -- id 0 and took the host's saved extender 8 m off, with its cables (20/12).
-                if free and isZero(id) and aid:find("_UAID_", 1, true) then free = false end
+                if free and isZero(id) and (aid:find("_UAID_", 1, true) or a:GetFullName():find("LevelInstance", 1, true)) then free = false end
                 if alive.of(apc) and (free or (not aid and isZero(id))) and itemName(a) == item then
                     best, bestD = apc, d
                 end
@@ -1966,6 +1968,26 @@ local function resolveIdent(id, pc, tag, x, y, z, quiet)
     log("id %s: %s är %s här (%.0f cm från den andras plats)", id, item, tostring(bid), math.sqrt(bestD))
     return best
 end
+
+-- The boat's own cable sockets hang on its built-in battery and tank. With the module
+-- gone they hung on nothing, and the boat sailed away from them with the cables still
+-- plugged in, stretched for a kilometre (report 20261226-184850-5643).
+local function keepSockets(owner)
+    local parent = owner:GetAttachParentActor()
+    if not alive.of(parent) then return end
+    local list, n = {}, 0
+    owner:GetAttachedActors(list, true, false)
+    for _, e in ipairs(list) do
+        local okG, a = pcall(function() return e:get() end)
+        a = (okG and a) or e
+        if alive.of(a) and a:GetClass():GetFName():ToString():find("AttachmentVirtualSocketActor", 1, true) then
+            a:K2_AttachToActor(parent, FName("None"), 1, 1, 1, false)
+            n = n + 1
+        end
+    end
+    if n > 0 then log("%d uttag på %s hängs om på %s", n, owner:GetFName():ToString(), parent:GetFName():ToString()) end
+end
+M.keepSockets = keepSockets
 
 -- Returns true when the thing was removed here or needs nothing more, false when it
 -- was not found (then it waits in pendingGone).
@@ -2024,6 +2046,8 @@ local function handleGone(id, msg, retry)
         log("mina %s (id %s) sprängs som hos den andra: %s", owner:GetFullName(), id, okD and "ok" or tostring(errD))
         if okD then return true end
     end
+    local okS, errS = pcall(keepSockets, owner)
+    if not okS then log("uttag hängs om: %s", tostring(errS)) end
     log("tar bort %s (id %s): %s", owner:GetFullName(), id, require("persist").destroy(owner))
     return true
 end

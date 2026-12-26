@@ -747,6 +747,13 @@ function M.plugLost(c, key, a, b)
     local sock
     if a == "-" then sock = M.lostSocket(c.SocketIDA, c.ModuleIDA) else sock = M.lostSocket(c.SocketIDB, c.ModuleIDB) end
     local want = sock and M.socketKeyOf(sock)
+    -- Too short for the way, the game drops it again within a second, on every load (report
+    -- 20261226-181523-e880, where the game crashed in its cable collision right after).
+    if want and M.np.tooShort(c, a == "-" and want or a, b == "-" and want or b) then
+        l.n = M.LOST_TRIES
+        log("kabel %s: för kort för %s, lämnas lös", key, want)
+        return false
+    end
     if want and M.np.plugLoose(c, a == "-" and want or a, b == "-" and want or b, a, b) then
         M.lost[key] = nil
         log("kabel %s: änden spelet tappade vid laddningen inkopplad i %s", key, want)
@@ -1158,6 +1165,15 @@ function MS.ownChoice(a, was, st)
     return was ~= 0 and st ~= 0 and a:GetClass():GetFName():ToString():find("Fabricator", 1, true) ~= nil
 end
 
+-- The one module of an actor whose state is synced: a received state is set on the first.
+-- The Surface Runner has two, its hull (0) and its wheels' drivetrain (2, the first), under
+-- one key: 0 and 2 were sent over and over, the drivetrain ended at 0 and was saved that way,
+-- and the Runner stood still for good (player reports 2026-12-26). It has no button.
+function MS.synced(a, m)
+    if m:GetClass():GetFName():ToString() == "VoyageVehicleDrivetrainComponent" then return false end
+    return a:GetComponentByClass(StaticFindObject(MODULE_CLASS)):GetAddress() == m:GetAddress()
+end
+
 local function listModuleStates()
     if not MS.slice then
         if now() - MS.lastList < MS.LIST_SECONDS then return end
@@ -1188,7 +1204,7 @@ local function listModuleStates()
             local cls = a:GetClass():GetFName():ToString()
             if cls:find("Generic_Switch", 1, true) or cls:find("BP_Throttle", 1, true) or cls:find("BP_Steering", 1, true) then return end
             local path = pathOf(m)
-            if path:find("Default__", 1, true) then return end
+            if path:find("Default__", 1, true) or not MS.synced(a, m) then return end
             MS.building[#MS.building + 1] = { path = path, key = keyOf(a) }
         end) end
     end
@@ -1241,6 +1257,7 @@ local function handleModuleState(msg)
         return
     end
     MS.pending[key] = nil
+    if not MS.synced(a, m) then return end
     MS.seen[key] = st
     local cur = m:GetDesiredModuleState()
     if cur == st then return end
@@ -1557,6 +1574,11 @@ function M.np.apart(dist, len)
     if not dist then return false end
     if len and len > 0 then return dist > 2 * len + 1000 end
     return dist > M.np.MAX_CABLE_CM
+end
+
+function M.np.tooShort(cable, sockA, sockB)
+    local dist, len = M.np.span(sockA, sockB), cable.Cable.CableLength or 0
+    return dist ~= nil and len > 0 and dist > len * 1.5 + 200
 end
 
 -- A copy too long for the span is shortened first (MinSegments 1, removing allowed,
@@ -2259,7 +2281,7 @@ local function sendSnapshot()
             if not (a and a:IsValid()) or m:GetFullName():find("Default__", 1, true) then return end
             local cls = a:GetClass():GetFName():ToString()
             if cls:find("Generic_Switch", 1, true) or cls:find("BP_Throttle", 1, true) or cls:find("BP_Steering", 1, true)
-                or cls:find("FirstPersonCharacter", 1, true) then return end
+                or cls:find("FirstPersonCharacter", 1, true) or not MS.synced(a, m) then return end
             batch[#batch + 1] = keyOf(a) .. "=" .. m:GetDesiredModuleState()
             machines = machines + 1
             if #batch >= CHARGE_BATCH then net.send("mstates", table.concat(batch, ";")) batch = {} end
@@ -3107,7 +3129,7 @@ function M.handle(msg)
             pcall(function()
                 local a = resolve(key)
                 local m = a and a:GetComponentByClass(StaticFindObject(MODULE_CLASS))
-                if not (m and m:IsValid()) then return end
+                if not (m and m:IsValid() and MS.synced(a, m)) then return end
                 MS.seen[key] = tonumber(st)
                 local cur = m:GetDesiredModuleState()
                 if cur ~= tonumber(st) and not MS.ownChoice(a, cur, tonumber(st)) then
