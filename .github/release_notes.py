@@ -7,7 +7,7 @@ With VT_API_KEY set, each file is also uploaded to VirusTotal and linked.
 import json, os, pathlib, re, sys, urllib.request, uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-REPO = "Bemno/Caretakers-Multiplayer"
+REPO = os.environ.get("GITHUB_REPOSITORY", "Bemno/Caretakers-Multiplayer")
 
 INSTALL = """**Install**
 1. Download `Caretakers-Multiplayer-Setup-{v}.exe` and run it.
@@ -15,9 +15,9 @@ INSTALL = """**Install**
 3. If the game folder isn't found, pick the one with `Voyage.exe`.
 4. Start the game and click **Multiplayer**. Both players need the same version.
 
-**Manual install** (no installer): install [UE4SS v4.0.0](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0) into `Voyage\\Binaries\\Win64`, then extract `Caretakers-Multiplayer-{v}-manual.zip` into the game folder (the one with `Voyage.exe`) and let it merge the `Voyage` folder.
+**Manual install** (no installer): install [UE4SS v4.0.0](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0) into `Voyage\\Binaries\\Win64`, then extract `Caretakers-Multiplayer-{v}-manual.zip` into the game folder (the one with `Voyage.exe`) and let it merge the `Voyage` folder."""
 
-**Linux** (Steam + Proton, experimental, made by WeslieDE): download `Caretakers-Multiplayer-Setup-{v}.AppImage`, make it executable and run it. It installs, updates and starts the mod."""
+LINUX = """**Linux** (Steam + Proton, experimental, made by WeslieDE): download `Caretakers-Multiplayer-Setup-{v}.AppImage`, make it executable and run it. It installs, updates and starts the mod."""
 
 VERIFY = """**Verify the download**
 These files were built by GitHub Actions from the source code in this repo at tag `v{v}` ([build log]({run})). Nothing is built on a private computer. The installer carries the official, unmodified UE4SS v4.0.0, downloaded and checked against its SHA-256 during the build.
@@ -67,7 +67,9 @@ def main(version, out):
     run = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
     verify = VERIFY.format(v=version, run=run, repo=REPO, rows="\n".join(rows),
                            vt_head=" VirusTotal |" if key else "", vt_sep="---|" if key else "")
-    text = "\n\n".join([changelog_section(version), INSTALL.format(v=version), verify]) + "\n"
+    # The nightly repo builds no AppImage.
+    linux = [LINUX.format(v=version)] if any(name.endswith(".AppImage") for _, name in sums) else []
+    text = "\n\n".join([changelog_section(version), INSTALL.format(v=version), *linux, verify]) + "\n"
     pathlib.Path(out).write_text(text, encoding="utf-8")
 
 

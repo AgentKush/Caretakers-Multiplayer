@@ -263,7 +263,8 @@ end
 -- coopnet found a newer release on GitHub (update|0|available|x.y.z). The
 -- download is verified there; quitting lets coopnet run the installer, which
 -- starts the game again through Steam.
-local upd = { version = nil, pct = nil, ready = false, failed = false, check = nil, checkAt = 0 }
+local upd = { version = nil, pct = nil, ready = false, failed = false, check = nil, checkAt = 0, channel = nil }
+local CHANNELS = { "stable", "nightly" }
 -- Asked when the Multiplayer window opens on a newer version, Yes installs straight
 -- through (user 2026-12-20). declined: the version answered No, not asked again.
 local ask = { declined = nil, install = false, quit = false, checkedAt = 0 }
@@ -328,6 +329,16 @@ local function checkEntry(rawAdd)
     end or false, "help_check_update")
 end
 
+-- Another channel offers another version, so what was found on the old one is dropped.
+local function setChannel(i)
+    if CHANNELS[i] == upd.channel then return end
+    upd.channel = CHANNELS[i]
+    upd.version, upd.ready, upd.failed = nil, false, false
+    upd.check, upd.checkAt = "checking", os.time()
+    ask.install, ask.declined = false, nil
+    net.send("update", "channel", upd.channel)
+end
+
 local SLOTS = 10
 local worldBack             -- page the world page returns to
 local function slotOf(name)
@@ -374,7 +385,9 @@ local function openTab(p)
         lobby.refresh()
         drafts.name = lobby.playerName
         drafts.manual = lobby.loadLastIp()
-    elseif p == "options" then lobby.refresh()
+    elseif p == "options" then
+        lobby.refresh()
+        net.send("update", "channel")
     elseif p == "mods" then modsync.requestCatalog() end
 end
 
@@ -559,6 +572,11 @@ local function entries()
             row.green = friends.online(f) and f.state == "ok"
         end
         add(T("add_friend"), function() drafts.friend = "" page = "addfriend" end, "help_add_friend")
+        -- coopnet answers only when the updater is on; not offered during a download.
+        if upd.channel and not upd.pct then
+            choice(T("update_channel"), { { 1, T("channel_stable") }, { 2, T("channel_nightly") } },
+                upd.channel == "nightly" and 2 or 1, setChannel, "help_update_channel")
+        end
         checkEntry(add)
         reportEntry("options")
         local v = add(T("version_line", RELEASE), false, "help_version")
@@ -1123,6 +1141,7 @@ function M.handle(msg)
         elseif what == "ready" then
             upd.ready, upd.pct = true, nil
             if ask.install then ask.quit = true end
+        elseif what == "channel" then upd.channel = msg[4]
         elseif what == "latest" then upd.check = "latest"
         elseif what == "unavailable" then upd.check = "unavailable"
         elseif what == "error" and upd.version then upd.failed, upd.pct = true, nil

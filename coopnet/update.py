@@ -19,16 +19,33 @@ import zipfile
 
 import tls
 
-API = "https://api.github.com/repos/Bemno/Caretakers-Multiplayer/releases/latest"
+RELEASES = {
+    "stable": "https://api.github.com/repos/Bemno/Caretakers-Multiplayer/releases/latest",
+    "nightly": "https://api.github.com/repos/Bemno/Caretakers-Multiplayer-nightly/releases/latest",
+}
+# In the mod folder: update.ini is replaced by every install.
+CHANNEL_FILE = "update_channel.txt"
 AGENT = "Caretakers-Multiplayer-updater"
 SETUP_PREFIX = "Caretakers-Multiplayer-Setup-"
 
 
 def parse_version(text):
-    try:
-        return tuple(int(p) for p in text.strip().lstrip("v").split("."))
-    except ValueError:
-        return None
+    """0.2.98 -> (0, 2, 98), the nightly 0.2.98-n3 -> (0, 2, 98, 3)."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-n(\d+))?", text.strip())
+    return tuple(int(p) for p in m.groups() if p is not None) if m else None
+
+
+def is_nightly(version):
+    return len(version) > 3
+
+
+def order(version):
+    """Sort key: the nightlies of 0.2.98 come before 0.2.98 itself."""
+    return version if is_nightly(version) else version + (float("inf"),)
+
+
+def show(version):
+    return ".".join(map(str, version[:3])) + (f"-n{version[3]}" if is_nightly(version) else "")
 
 
 def read_ini(path):
@@ -65,7 +82,7 @@ def release_version(mod_dir):
         text = pathlib.Path(mod_dir, "Scripts", "release.lua").read_text(encoding="utf-8")
     except OSError:
         return None
-    m = re.search(r'"([\d.]+)"', text)
+    m = re.search(r'"([\d.]+(?:-n\d+)?)"', text)
     return {"version": m.group(1)} if m else None
 
 
@@ -96,8 +113,9 @@ class Updater:
         # on 0.2.67 (report 2026-12-18); release.lua comes with the files themselves.
         shipped = release_version(mod_dir) if mod_dir else None
         shipped = parse_version(shipped["version"]) if shipped else None
-        if shipped and (not self.version or shipped > self.version):
+        if shipped and (not self.version or order(shipped) > order(self.version)):
             self.version = shipped
+        self.channel = self._saved_channel()
         self.fetch = fetch or self._fetch
         self.events = []
         self.lock = threading.Lock()
@@ -105,6 +123,26 @@ class Updater:
         self.asset = None
         self.ready = None       # downloaded and verified installer
         self.busy = False
+
+    def _saved_channel(self):
+        try:
+            name = pathlib.Path(self.mod_dir or "", CHANNEL_FILE).read_text(encoding="utf-8").strip()
+        except OSError:
+            name = ""
+        if name in RELEASES:
+            return name
+        return "nightly" if self.version and is_nightly(self.version) else "stable"
+
+    def set_channel(self, name):
+        if name not in RELEASES or not self.enabled:
+            return
+        self.channel = name
+        self.latest = self.asset = self.ready = None
+        try:
+            pathlib.Path(self.mod_dir, CHANNEL_FILE).write_text(name + "\n", encoding="utf-8")
+        except OSError as e:
+            print(f"coopnet: uppdateringskanalen gick inte att spara: {e}", flush=True)
+        self.check(asked=True)
 
     def _fetch(self, url, dest=None, progress=None):
         req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "application/vnd.github+json"})
@@ -156,26 +194,44 @@ class Updater:
             return
         self._run(lambda: self._check(asked))
 
-    def _check(self, asked=False):
-        release = json.loads(self.fetch(API))
+    def _release(self, channel):
+        release = json.loads(self.fetch(RELEASES[channel]))
         latest = parse_version(release.get("tag_name", ""))
         asset = pick_setup(release, self.wine)
-        if not latest or not asset:
+        return (latest, asset) if latest and asset else None
+
+    def _newest(self, channel):
+        found = [self._release("stable")]
+        if channel == "nightly":
+            try:
+                found.append(self._release("nightly"))
+            except (OSError, ValueError) as e:  # no nightly released yet: stable still counts
+                print(f"coopnet: nightly gick inte att läsa: {e}", flush=True)
+        return max(filter(None, found), key=lambda r: order(r[0]), default=None)
+
+    def _check(self, asked=False):
+        channel = self.channel
+        newest = self._newest(channel)
+        if channel != self.channel:  # the player switched meanwhile
+            return self._check(True)
+        if not newest:
             return
-        print(f"coopnet: senaste version {latest}, egen {self.version}", flush=True)
-        if latest > self.version:
+        latest, asset = newest
+        print(f"coopnet: senaste version {show(latest)} ({channel}), egen {show(self.version)}", flush=True)
+        back_to_stable = channel == "stable" and is_nightly(self.version)
+        if order(latest) > order(self.version) or back_to_stable:
             self.latest, self.asset = latest, asset
-            self._emit(f"update|0|available|{'.'.join(map(str, latest))}")
+            self._emit(f"update|0|available|{show(latest)}")
         elif asked:
-            self._emit(f"update|0|latest|{'.'.join(map(str, self.version))}")
+            self._emit(f"update|0|latest|{show(self.version)}")
 
     def download(self):
         if self.asset and not self.ready:
             self._run(self._download)
 
     def _download(self):
-        url, sha, size = self.asset
-        version = ".".join(map(str, self.latest))
+        asset, version = self.asset, show(self.latest)
+        url, sha, size = asset
         dest = pathlib.Path(tempfile.gettempdir()) / url.rsplit("/", 1)[-1]
         step = [-1]
 
@@ -192,6 +248,8 @@ class Updater:
         if h.hexdigest() != sha:
             dest.unlink(missing_ok=True)
             raise ValueError("checksum mismatch")
+        if asset is not self.asset:  # the player switched channel meanwhile
+            return self._check(True)
         self.ready = str(dest)
         self._emit(f"update|0|ready|{version}")
 
@@ -200,6 +258,10 @@ class Updater:
             self.download()
         elif args and args[0] == "check":
             self.check(asked=True)
+        elif args and args[0] == "channel" and self.enabled:
+            if len(args) > 1:
+                self.set_channel(args[1])
+            self._emit(f"update|0|channel|{self.channel}")
 
     def install(self):
         """Called after the game has closed: elevated silent install, then the

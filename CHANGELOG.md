@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.98 — 2026-12-26
+
+You can now choose which updates you get: Stable or Nightly. Still a beta for 2 players; feedback is very welcome.
+
+- New: Multiplayer > Options > Updates. Stable is the default: tested versions, about once a week. Nightly is the newest build, for testers, and can have more bugs. Both players need the same version
+- Switching back from Nightly to Stable offers the latest stable version, also when it is older
+- Until the first nightly is out, choosing Nightly gives you the stable versions as before
+- The nightly choice is for Windows; on Linux, stay on Stable
+
 ## 0.2.97 — 2026-12-26
 
 Furniture on the boat stays where it stands for both players, and the photo drone flies smoothly on the other player's screen. Still a beta for 2 players; feedback is very welcome.

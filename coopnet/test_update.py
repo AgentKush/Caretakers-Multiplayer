@@ -155,3 +155,84 @@ def test_old_ini_loses_to_newer_release_lua(tmp_path):
     assert u.version == (0, 2, 67)
     u.check()
     assert events(u) == []
+
+
+def channels(stable, nightly=None, data=SETUP):
+    """Answers per repo; without a nightly release GitHub says 404."""
+    def fetch(url, dest=None, progress=None):
+        if dest is not None:
+            return fake(None, data)(url, dest, progress)
+        if url == update.RELEASES["nightly"]:
+            if not nightly:
+                raise OSError("404")
+            return json.dumps(release(nightly)).encode()
+        return json.dumps(release(stable)).encode()
+    return fetch
+
+
+def test_nightly_order():
+    names = ["0.2.98", "0.2.97", "0.2.98-n10", "0.2.98-n2", "0.2.99-n1"]
+    ordered = sorted(map(update.parse_version, names), key=update.order)
+    assert [update.show(v) for v in ordered] == ["0.2.97", "0.2.98-n2", "0.2.98-n10", "0.2.98", "0.2.99-n1"]
+    assert update.parse_version("0.2.98-beta") is None
+
+
+def test_stable_player_is_not_offered_a_nightly(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel"])
+    u.check()
+    assert events(u) == ["update|0|channel|stable"]
+
+
+def test_choosing_nightly_offers_it_and_is_remembered(tmp_path):
+    d = mod(tmp_path, "0.2.97")
+    u = update.Updater(d, channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel", "nightly"])
+    assert sorted(events(u)) == ["update|0|available|0.2.98-n1", "update|0|channel|nightly"]
+    u.command(["get"])
+    assert events(u)[-1] == "update|0|ready|0.2.98-n1"
+    assert update.Updater(d, channels("v0.2.97")).channel == "nightly"
+
+
+def test_nightly_player_gets_the_stable_that_follows(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.98-n4"), channels("v0.2.98", "v0.2.98-n4"))
+    assert u.channel == "nightly"
+    u.check()
+    assert events(u) == ["update|0|available|0.2.98"]
+
+
+def test_back_to_stable_offers_the_older_version(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.98-n4"), channels("v0.2.97", "v0.2.98-n4"))
+    u.command(["channel", "stable"])
+    assert "update|0|available|0.2.97" in events(u)
+
+
+def test_no_nightly_released_yet(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97"))
+    u.command(["channel", "nightly"])
+    assert sorted(events(u)) == ["update|0|channel|nightly", "update|0|latest|0.2.97"]
+
+
+def test_switching_channel_drops_the_downloaded_installer(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel", "nightly"])
+    events(u)
+    u.command(["get"])
+    events(u)
+    u.command(["channel", "stable"])
+    events(u)
+    assert u.ready is None and not u.install()
+
+
+def test_unknown_channel_is_ignored(tmp_path):
+    d = mod(tmp_path)
+    u = update.Updater(d, channels("v0.2.5"))
+    u.command(["channel", "../x"])
+    assert events(u) == ["update|0|channel|stable"] and not (d / update.CHANNEL_FILE).exists()
+
+
+def test_nightly_release_lua_is_read_under_wine(tmp_path):
+    d = mod(tmp_path, version=None)
+    (d / "Scripts").mkdir()
+    (d / "Scripts" / "release.lua").write_text('return "0.2.98-n2"\n')
+    assert update.Updater(d, channels("v0.2.97"), wine=True).version == (0, 2, 98, 2)
