@@ -587,7 +587,40 @@ end
 -- crates on impact). Loose on the guest's boat it bounced or fell through,
 -- and the host never knew; it is welded back where it was.
 local DETACH_HOOK = "/Script/Voyage.VoyageLocatorSubsystem:OnActorDetached"
-local detached = {}   -- { child = path, parent = path }, queued by the hook
+local detached = {}   -- { child = path, parent = path, loc, rot }, queued by the hook
+
+-- Things that stand on the boat: where they stood when knocked loose, and the host's
+-- places for them when the guest comes in (report 20261226-102707-2a4c: desk and screens
+-- stood at the host and lay on the floor at the guest).
+local DECK = { queue = {}, passes = {}, CLOSE = 10, UP = 0.97, PER_TICK = 15, fastened = {}, solidAt = -100, SOLID = 350, SOLID_EVERY = 0.2 }
+
+-- The boat a thing stands on, straight or on top of another thing (a screen on a desk).
+function DECK.boatUnder(comp)
+    local owner = comp:GetOwner()
+    for _ = 1, 5 do
+        if not (owner and owner:IsValid()) then return nil end
+        if require("boat").isBoat(owner) then return owner end
+        owner = owner:GetAttachParentActor()
+    end
+end
+
+function DECK.isThing(owner)
+    return owner and owner:IsValid() and owner:IsA(StaticFindObject("/Script/Voyage.VoyageDynamicMeshActor"))
+end
+
+function DECK.relative(comp, parent)
+    local kml = StaticFindObject(KML)
+    local rel = kml:MakeRelativeTransform(comp:K2_GetComponentToWorld(), parent:K2_GetComponentToWorld())
+    local l, q = rel.Translation, kml:Quat_Rotator(rel.Rotation)
+    return { X = l.X, Y = l.Y, Z = l.Z }, Rot(RotP(q), q.Yaw, q.Roll)
+end
+
+function DECK.putBack(root, parent, loc, rot)
+    local kml = StaticFindObject(KML)
+    pcall(function() root:SetSimulatePhysics(false) end)
+    root:K2_SetWorldLocationAndRotation(kml:TransformLocation(parent:K2_GetComponentToWorld(), loc),
+        kml:ComposeRotators(rot, parent:K2_GetComponentRotation()), false, {}, true)
+end
 
 -- Registered once the world has settled; during loading EndPlay runs for many
 -- actors and entering Lua that often has crashed UE4SS.
@@ -613,9 +646,13 @@ function M.arm()
         if not live then return end
         pcall(function()
             local c, p = child:get(), parent:get()
-            if c and c:IsValid() and p and p:IsValid() and p:GetFName():ToString() == "VehicleMesh"
-                and not M.ownsBoat(p:GetOwner()) then
-                detached[#detached + 1] = { child = c:GetFullName():match("%S+%s+(%S+)"), parent = p:GetFullName():match("%S+%s+(%S+)") }
+            if not (c and c:IsValid() and p and p:IsValid()) then return end
+            if p:GetFName():ToString() ~= "VehicleMesh" and not DECK.isThing(p:GetOwner()) then return end
+            local b = DECK.boatUnder(p)
+            if b and not M.ownsBoat(b) then
+                local d = { child = c:GetFullName():match("%S+%s+(%S+)"), parent = p:GetFullName():match("%S+%s+(%S+)") }
+                pcall(function() d.loc, d.rot = DECK.relative(c.RootComponent, p) end)
+                detached[#detached + 1] = d
             end
         end)
     end)
@@ -1083,6 +1120,7 @@ fastenWithoutWeld = function(comp, hull)
     -- collision, grinder output fastened at the outlet kept shoving the hull once
     -- this game moved the boat (2026-11-19).
     pcall(function() comp:SetCollisionEnabled(1) end)
+    DECK.fastened[comp:GetAddress()] = { hold = native.hold(comp) }
 end
 
 -- Host: the other player's crate after they let go falls with physics on
@@ -1211,6 +1249,55 @@ local function watchTick(id, w)
         sendProp(id, comp)
         net.send("rest", id)
         log("den andras låda %s ligger still %s", id, hull and "men svetsades inte" or "utanför båten")
+    end
+end
+
+-- Query-only pieces let a carried thing through: a monitor set on the desk sank into it,
+-- and the owner's game, where the desk was solid, threw it out again (report
+-- 20261226-105325-c1bb). They are solid while something is carried or lands beside them.
+-- Collision on an attached piece makes the engine weld it into the hull unless bAutoWeld
+-- is off; welded, a desk hit by a crate came loose and fell through the boat (bench 2026-12-26).
+function DECK.setSolid(c, on)
+    if on then
+        c.BodyInstance.bAutoWeld = false
+        c:SetCollisionEnabled(3)
+    else
+        if alive.of(c:GetAttachParent()) then c:SetCollisionEnabled(1) end
+        c.BodyInstance.bAutoWeld = true
+    end
+end
+
+function DECK.solidTick()
+    if M.solidOff or now() - DECK.solidAt < DECK.SOLID_EVERY then return end
+    DECK.solidAt = now()
+    local places, busy = {}, {}
+    local function add(c)
+        if not alive.of(c) then return end
+        busy[c:GetAddress()] = true
+        places[#places + 1] = c:K2_GetComponentLocation()
+    end
+    if held then pcall(add, held) end
+    for _, w in pairs(watching) do pcall(add, w.comp) end
+    if #places == 0 and not DECK.anySolid then return end
+    DECK.anySolid = false
+    for addr, f in pairs(DECK.fastened) do
+        local c = native.held(f.hold)
+        if not c or busy[addr] or not alive.of(c:GetAttachParent()) or StaticFindObject(MISC):IsPrimitiveWelded(c) then
+            if c and f.solid then DECK.setSolid(c, false) end
+            if c then native.unhold(f.hold) end
+            DECK.fastened[addr] = nil
+        else
+            local near = false
+            local l = #places > 0 and c:K2_GetComponentLocation()
+            for _, p in ipairs(places) do
+                near = near or (l.X - p.X) ^ 2 + (l.Y - p.Y) ^ 2 + (l.Z - p.Z) ^ 2 < DECK.SOLID ^ 2
+            end
+            if near ~= (f.solid == true) then
+                DECK.setSolid(c, near)
+                f.solid = near
+            end
+            DECK.anySolid = DECK.anySolid or near
+        end
     end
 end
 
@@ -1470,10 +1557,20 @@ local function reweld(d, grabbedNow)
                 if not (r and r:IsValid() and pa2 and pa2:IsValid()) then return end
                 local cur = r:GetAttachParent()
                 if cur and cur:IsValid() then return end
+                if remote[wire(id)] or (alive.of(held) and held:GetAddress() == r:GetAddress()) then return end
+                if d.loc then DECK.putBack(r, pa2, d.loc, d.rot) end
                 fastenWithoutWeld(r, pa2)
                 log("låda %s stöttes loss intill mig, fäst utan svetsning", id)
             end)
         end)
+        return
+    end
+    if d.loc then DECK.putBack(root, parent, d.loc, d.rot) end
+    -- Standing on another thing: fastened to it, never welded (weldInto asks who runs
+    -- the boat's physics by the parent's owner, which is a desk here).
+    if parent:GetFName():ToString() ~= "VehicleMesh" then
+        fastenWithoutWeld(root, parent)
+        log("sak %s stöttes loss från en annan sak, tillbaka på den", id)
         return
     end
     -- Knocked loose again right after a weld: something overlaps it, and each
@@ -1740,6 +1837,10 @@ function M.tick()
     if not okPg then log("väntande borta-fel: %s", tostring(errPg)) end
     local okBx, errBx = pcall(pollBoxes)
     if not okBx then log("låd-fel: %s", tostring(errBx)) end
+    local okDk, errDk = pcall(DECK.tick)
+    if not okDk then DECK.queue = {} log("saker på däck: %s", tostring(errDk)) end
+    local okSo, errSo = pcall(DECK.solidTick)
+    if not okSo then log("fast intill: %s", tostring(errSo)) end
     local comp, id = grabbed()
     if comp then releasedAt = nil end
     -- Stowed straight from the ground it was never in the hand, and the other
@@ -1882,6 +1983,48 @@ end
 -- with the same new save id here (both games hand out the same ones) and
 -- moved that (2026-11-16).
 local goneAt = {}
+
+-- Host, when the guest's world has settled: everything welded on the boat with its place,
+-- what stands on the hull before what stands on that. Twice, as the guest's boat may
+-- still be catching up at the first.
+function M.sendDeck()
+    DECK.passes = { now() + 3, now() + 20 }
+end
+
+function DECK.collect()
+    local misc, list = StaticFindObject(MISC), {}
+    for _, a in ipairs(FindAllOf("VoyageDynamicMeshActor") or {}) do
+        pcall(function()
+            local root = a:IsValid() and a.RootComponent
+            local parent = alive.of(root) and root:GetAttachParent()
+            if not alive.of(parent) or not misc:IsPrimitiveWelded(root) then return end
+            local onHull = parent:GetFName():ToString() == "VehicleMesh"
+            local powner = parent:GetOwner()
+            if not onHull and not DECK.isThing(powner) then return end
+            if not DECK.boatUnder(parent) then return end
+            local pc, ppc = a:GetComponentByClass(StaticFindObject(PERSIST_CLASS)), powner:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
+            local id, pid = alive.of(pc) and idOf(pc), alive.of(ppc) and idOf(ppc)
+            if not id or not pid then return end
+            local l, q = DECK.relative(root, parent)
+            list[#list + 1] = { onHull and 0 or 1, wire(id), wire(pid), parent:GetFName():ToString(),
+                f1(l.X), f1(l.Y), f1(l.Z), f1(RotP(q)), f1(q.Yaw), f1(q.Roll) }
+        end)
+    end
+    table.sort(list, function(x, y) return x[1] < y[1] end)
+    return list
+end
+
+function DECK.tick()
+    if DECK.passes[1] and now() >= DECK.passes[1] then
+        table.remove(DECK.passes, 1)
+        DECK.queue = DECK.collect()
+        log("saker på däck: %d lägen skickas till gästen", #DECK.queue)
+    end
+    for _ = 1, math.min(DECK.PER_TICK, #DECK.queue) do
+        local e = table.remove(DECK.queue, 1)
+        net.send("deckat", table.unpack(e, 2))
+    end
+end
 
 local function nearestByPlace(cls, x, y, z)
     local best, bestD = nil, math.huge
@@ -2351,6 +2494,11 @@ function M.claimed(id)
 end
 
 function M.handle(msg)
+    if msg[1] == "deckat" then
+        local ok, err = pcall(DECK.handle, msg)
+        if not ok then log("sak på däck %s: %s", tostring(msg[3]), tostring(err)) end
+        return true
+    end
     if msg[1] == "gone" then
         -- BP_Actor_Recycler_C is the dismantle tool's own helper, made with a fresh save
         -- id in the cutting game only (bench 2026-12-17: the same id came up at the host
@@ -2480,6 +2628,34 @@ function M.peerJoined()
     log("föremål: gästen får världen, %d egna märken och parningar glömda", n)
 end
 
+-- Guest: a thing that stands elsewhere than at the host is put back there. Left alone
+-- while someone holds or moves it.
+function DECK.handle(msg)
+    local id = msg[3]
+    if remote[id] or watching[id] or onBack[id] or (goneAt[id] and now() - goneAt[id] < 10) then return end
+    local pc, ppc = findById(id), findById(msg[4])
+    local owner, powner = pc and pc:GetOwner(), ppc and ppc:GetOwner()
+    local root = alive.of(owner) and owner.RootComponent
+    local parent = alive.of(powner) and componentNamed(powner, msg[5])
+    if not (alive.of(root) and alive.of(parent)) then return end
+    if alive.of(held) and held:GetAddress() == root:GetAddress() then return end
+    local n = {}
+    for i = 6, 11 do n[#n + 1] = tonumber(msg[i]) or 0 end
+    local loc, rot = { X = n[1], Y = n[2], Z = n[3] }, Rot(n[4], n[5], n[6])
+    local kml = StaticFindObject(KML)
+    local l, q = DECK.relative(root, parent)
+    local d = apart(l, loc)
+    local u, w = kml:GetUpVector(q), kml:GetUpVector(rot)
+    local f, g = kml:GetForwardVector(q), kml:GetForwardVector(rot)
+    local same = u.X * w.X + u.Y * w.Y + u.Z * w.Z > DECK.UP and f.X * g.X + f.Y * g.Y + f.Z * g.Z > DECK.UP
+    local pa = root:GetAttachParent()
+    if d < DECK.CLOSE and same and alive.of(pa) then return end
+    DECK.putBack(root, parent, loc, rot)
+    boxQuiet[root:GetAddress()] = now() + 2
+    fastenWithoutWeld(root, parent)
+    log("sak %s stod %.0f cm fel mot värdens%s, tillbaka på plats", id, d, alive.of(pa) and "" or " och var lös")
+end
+
 -- A new world in the same game run (the guest following the host to another
 -- world, a rejoin): ids, pairings and indexed components of the old world
 -- must not carry over. A freed address with the same save id kept pointing at
@@ -2492,6 +2668,7 @@ function M.reset()
     persistComps, byId, indexed, indexedAs, lastScan = {}, native.heldMap(), {}, {}, -100
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = native.heldMap(), {}, {}, {}, {}
     zeroHold = {}
+    DECK.queue, DECK.passes, DECK.fastened, DECK.anySolid, DECK.solidAt = {}, {}, {}, false, -100
     detached, boundsCache, watching, lastReweld, onBack, goneAt = {}, {}, {}, {}, {}, {}
     hiddenOutput, identLeft, identNone, removedZero = {}, {}, {}, {}
     M.zeroIds, M.zeroPaired = {}, {}

@@ -1025,8 +1025,6 @@ local function sendOwnPosition()
         if not okN then log("anim-sändfel: %s", tostring(errN)) end
     end
     zap.frame()
-    local okDf, errDf = pcall(drone.frame, puppet)
-    if not okDf then log("drönare-fel: %s", tostring(errDf)) end
     local now = os.time()
     if now - lastPosLog >= 5 then
         lastPosLog = now
@@ -1179,7 +1177,7 @@ end
 -- is stuck, flush will never finish" (a drop of unloaded loot). There only
 -- the timing-critical kinds are handled; the rest wait for the tick, which
 -- UE4SS runs at the top of the engine tick.
-local FRAME_KINDS = { pos = true, prop = true, boat = true, bctl = true, npc = true, bear = true, doorpos = true, veh = true, ping = true, pong = true }
+local FRAME_KINDS = { pos = true, prop = true, boat = true, bctl = true, npc = true, bear = true, doorpos = true, veh = true, dron = true, ping = true, pong = true }
 local backlog = {}
 local NET_BUDGET = 6
 
@@ -1432,7 +1430,7 @@ local function setRole(r)
         if posReady and realTime() - lastPosSent >= POS_INTERVAL then timed("pos", sendOwnPosition) end
         placePuppet()
         animateFrame()
-    end) boat.addFrame(npc.frame) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(machines.frame) end
+    end) boat.addFrame(npc.frame) boat.addFrame(function() drone.frame(puppet) end) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(machines.frame) end
     require("deckcarry").init(log, realTime, boat, props, npc)
     weather.init(net, log, localPC, realTime, props, console, r == "host")
     ocean.init(net, log, localPC, realTime, props, r == "host")

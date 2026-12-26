@@ -3160,7 +3160,7 @@ function M.handle(msg)
         return true
     end
     if msg[1] == "ready" then
-        if isHost then snapshotWanted = true log("gästen redo") pcall(function() require("fornet").ready() end) end
+        if isHost then snapshotWanted = true log("gästen redo") pcall(function() require("fornet").ready() end) pcall(function() require("props").sendDeck() end) end
         return true
     end
     return false

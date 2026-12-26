@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.97 — 2026-12-26
+
+Furniture on the boat stays where it stands for both players, and the photo drone flies smoothly on the other player's screen. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: desks and the monitors on them could lie on the floor for the guest while they stood in place for the host, often right after loading
+- Fix: things placed on a desk could sink through it, bounce or be thrown off
+- Fix: the other player's photo drone moved in jerks
+
 ## 0.2.96 — 2026-12-26
 
 Cables no longer get left behind when the boat sails, and a Surface Runner that was stuck drives again. Still a beta for 2 players; feedback is very welcome.

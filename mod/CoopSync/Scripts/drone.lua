@@ -66,7 +66,7 @@ function M.send(pawn)
         net.send("dronm", list)
     end
     local l, r = pawn:K2_GetActorLocation(), pawn:K2_GetActorRotation()
-    net.send("dron", f1(l.X), f1(l.Y), f1(l.Z), f1(pitchOf(r)), f1(r.Yaw), f1(r.Roll))
+    net.send("dron", f1(l.X), f1(l.Y), f1(l.Z), f1(pitchOf(r)), f1(r.Yaw), f1(r.Roll), string.format("%.3f", require("boat").prevFrameNow()))
 end
 
 function M.stopped()
@@ -76,6 +76,46 @@ end
 -- Drawing at the other game.
 local wanted, shown, shownFor = nil, {}, nil  -- shown: list of { path, rel loc, rel rot }
 local target, heardAt = nil, -100
+-- Set straight to the newest place, the drone went in jerks at the rate the messages came
+-- (player reports 20261226-102552-571b, -102603-c506). Played back DELAY behind by the
+-- flier's clock like the puppet, more when the arrival times vary.
+local DELAY, DELAY_MAX, EXTRAPOLATE = 0.12, 0.4, 0.15
+local buf, offset, jitter, lag, lagAt = {}, nil, 0, nil, nil
+
+local function lerp(a, b, k) return a + (b - a) * k end
+local function lerpAngle(a, b, k) return a + ((b - a + 180) % 360 - 180) * k end
+
+local function add(p)
+    local last = buf[#buf]
+    if last and p.st < last.st - 1 then buf, offset, jitter, lag = {}, nil, 0, nil last = nil end
+    if last and p.st <= last.st then return end
+    -- A new flight: the last one's places are no way to come from.
+    if last and p.st - last.st > SILENT_SECONDS then buf, lag = {}, nil end
+    p.off = now() - p.st
+    if not offset or p.off < offset or p.off - offset > 1 then offset = p.off end
+    jitter = math.max(jitter * 0.98, p.off - offset)
+    buf[#buf + 1] = p
+    if #buf > 60 then table.remove(buf, 1) end
+end
+
+local function sample(t)
+    local want = offset + math.min(DELAY_MAX, math.max(DELAY, jitter + 0.04))
+    local dt = lagAt and math.max(0, t - lagAt) or 0
+    lagAt = t
+    if not lag or math.abs(want - lag) > 1 then lag = want
+    elseif want > lag then lag = lag + math.min(want - lag, 0.10 * dt)
+    else lag = lag - math.min(lag - want, 0.05 * dt) end
+    local at, n = t - lag, #buf
+    if n == 1 or at <= buf[1].st then return buf[1] end
+    local i = n - 1
+    while i > 1 and buf[i].st > at do i = i - 1 end
+    local a, b = buf[i], buf[i + 1]
+    local k = (math.min(at, b.st + EXTRAPOLATE) - a.st) / math.max(b.st - a.st, 0.001)
+    local kr = math.min(k, 1)
+    return { loc = { X = lerp(a.loc.X, b.loc.X, k), Y = lerp(a.loc.Y, b.loc.Y, k), Z = lerp(a.loc.Z, b.loc.Z, k) },
+        rot = rot(lerpAngle(a.rot.Pitch, b.rot.Pitch, kr), lerpAngle(a.rot.Yaw, b.rot.Yaw, kr), lerpAngle(a.rot.Roll, b.rot.Roll, kr)) }
+end
+M.bench = { add = add, sample = sample, reset = function() buf, offset, jitter, lag, lagAt = {}, nil, 0, nil, nil end }
 
 -- Drawn from the frame hook, where LoadAsset kills the game ("Loading is stuck, flush
 -- will never finish", player report 2026-12-25): the meshes are loaded on the mod's tick
@@ -134,6 +174,9 @@ function M.handle(msg)
     for i = 3, 8 do n[#n + 1] = tonumber(msg[i]) or 0 end
     target = { loc = { X = n[1], Y = n[2], Z = n[3] }, rot = rot(n[4], n[5], n[6]) }
     heardAt = now()
+    -- An older version sends no time: placed at the newest, as before.
+    target.st = tonumber(msg[9])
+    if target.st then add(target) end
     return true
 end
 
@@ -150,7 +193,8 @@ function M.frame(puppet)
         build(puppet)
     end
     local kml = StaticFindObject(KML)
-    local t = kml:MakeTransform(target.loc, target.rot, { X = 1, Y = 1, Z = 1 })
+    local p = target.st and #buf > 0 and sample(require("boat").frameNow()) or target
+    local t = kml:MakeTransform(p.loc, p.rot, { X = 1, Y = 1, Z = 1 })
     for _, s in ipairs(shown) do
         local c = StaticFindObject(s.path)
         if c and c:IsValid() then
@@ -162,6 +206,7 @@ end
 function M.reset()
     clear()
     wanted, shownFor, target, heardAt, ready = nil, nil, nil, -100, false
+    M.bench.reset()
     listFor, list, listSentAt = nil, nil, -100
 end
 
