@@ -280,6 +280,9 @@ local function setHullPhysics(key, actor, on, force, keepAnchors)
                 b:SetPhysicsLinearVelocity({ X = 0, Y = 0, Z = 0 }, false, FName("None"))
                 b:SetPhysicsAngularVelocityInDegrees({ X = 0, Y = 0, Z = 0 }, false, FName("None"))
             end)
+            -- The search waits 2 s while the hull does not simulate; whoever takes over
+            -- needs it at once for the boat's speed.
+            bodySearch[actor:GetAddress()] = nil
             log("båt %s: skrovets fysik på", key)
         end
         return
@@ -605,7 +608,11 @@ end
 -- The game's real time falls behind over hitches (about 150 ms per 10 s on the
 -- guest); taken up in one step, the boat jumped 60 cm, so the gap glides up.
 -- One local: the chunk is at Lua's limit of 200.
-local FC = { SLEW = 0.05, RESET = 0.3 }
+-- A frame counts at most 50 ms in the game's time. A game with many frames over that
+-- lost time faster than the glide took it back, and every 2 s the debt passed RESET and
+-- was paid in one step: the boat jumped 3 m (reports 20261227-0a19, -571f, -8899). What
+-- such a frame did not count is added in that frame, where it belongs.
+local FC = { SLEW = 0.05, RESET = 0.3, LONGEST = 0.049 }
 function FC.update()
     local last = FC.t
     FC.t = nil
@@ -626,7 +633,10 @@ function FC.update()
     -- The game's real time starts again with each world; a long hitch is a jump anyway.
     if not FC.off or rt < FC.rt or gap > FC.off + FC.RESET then
         FC.off, FC.winMin, FC.prevMin, FC.winAt, FC.rt = gap, gap, gap, c, rt
+    elseif rt - FC.rt >= FC.LONGEST and FC.wall then
+        FC.off = math.min(gap, FC.off + math.max(0, (c - FC.wall) - (rt - FC.rt)))
     end
+    if rt ~= FC.rt or not FC.wall then FC.wall = c end
     if gap < FC.winMin then FC.winMin = gap end
     if c - FC.winAt > 2 then FC.prevMin, FC.winMin, FC.winAt = FC.winMin, gap, c end
     if gap < FC.off then
@@ -664,6 +674,37 @@ local function sample(key, buf)
     local okF, x, y, yaw = pcall(fitLine, buf, last and math.min(renderT, last.st + 0.3) or renderT)
     if okF and x then p.x, p.y, p.yaw = x, y, yaw end
     return p
+end
+
+-- While the driver's game hangs, its boat stands still, but here it runs on along its
+-- course until the next pose, which then lies up to 2 m behind: the boat was thrown back
+-- (report 20261227-0a19). A pose off the course by more than OFF is reached gradually.
+-- Longer than MAX is a real move.
+M.ease = { OFF = 10, MAX = 600, TAU = 0.6 }
+function M.eased(key, p, buf, t)
+    local E = M.ease
+    local last, first = buf[#buf], buf[#buf]
+    for i = #buf - 1, 1, -1 do
+        if buf[i].st < last.st - FIT_WINDOW then break end
+        first = buf[i]
+    end
+    local span = last.st - first.st
+    local vx, vy = 0, 0
+    if span > 0.15 then vx, vy = (last.x - first.x) / span, (last.y - first.y) / span end
+    local e = E[key]
+    local dt = e and t - e.t
+    if not e or math.abs(dt) > 1 then
+        e = { ex = 0, ey = 0 }
+        E[key] = e
+    else
+        local dx, dy = e.x + vx * dt - p.x, e.y + vy * dt - p.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        local k = math.exp(-math.max(dt, 0) / E.TAU)
+        e.ex, e.ey = e.ex * k, e.ey * k
+        if d > E.MAX then e.ex, e.ey = 0, 0 elseif d > E.OFF then e.ex, e.ey = e.ex + dx, e.ey + dy end
+    end
+    e.x, e.y, e.t = p.x, p.y, t
+    p.x, p.y = p.x + e.ex, p.y + e.ey
 end
 
 function M.rawSample(key, buf, renderT)
@@ -863,7 +904,7 @@ local function follow(key, actor, s)
     -- A boat moored in the other game: the hull's physics off here too. With it on,
     -- this copy drifted between frames and was put back half the frames, and the
     -- moored boat shook for this player (2026-11-19).
-    if s.held then
+    if s.held or M.riding(key) then
         setHullPhysics(key, actor, false, true)
     elseif hulls[key] then
         setHullPhysics(key, actor, true, nil, true)
@@ -873,6 +914,7 @@ local function follow(key, actor, s)
     s.relaxedAt = t
     local p = sample(key, buf)
     local renderT = FC.now() - clockOffset[key] - RENDER_DELAY
+    M.eased(key, p, buf, renderT)
     local q0 = placedCount.prevRaw
     if q0 then
         if renderT == q0.rt then
@@ -1881,6 +1923,72 @@ local function setImpart(cm, addr, on)
     cm.bImpartBaseVelocityX, cm.bImpartBaseVelocityY, cm.bImpartBaseVelocityZ = on, on, on
 end
 
+-- On the stairs of a boat the other player drives (report 20261226-56b3). On a hull with
+-- physics the engine moves the character along only after the physics step, so the hull,
+-- placed before his own step, had its stairs inside him and pushed him down again every
+-- frame; and with the hull's physics on he stuck on the way down whatever moved him. While
+-- he is on sloping floor under way the hull is without physics, and the mod carries him
+-- with the boat in the frame it is placed and tells the engine that is done
+-- (OldBaseLocation/OldBaseQuat). Only there: a hull that gets physics back when someone
+-- takes the wheel threw the boat about (2026-11-19), so not all the time on board, and
+-- LINGER is shorter than the way from the stairs to the wheel: taken over with it off, the
+-- boat leapt 3 m (bench 2026-12-27, trapptag.lua).
+M.ride = { SLOPE = 0.95, SPEED = 100, LINGER = 1, JUMP = 200, AHEAD = 50, EVERY = 0.1, looked = 0 }
+
+function M.riding(key)
+    local ride = M.ride
+    return ride.key == key and now() - ride.at < ride.LINGER
+end
+
+function M.ride.yaw(q)
+    return math.deg(math.atan(2 * (q.W * q.Z + q.X * q.Y), 1 - 2 * (q.Y * q.Y + q.Z * q.Z)))
+end
+
+-- A slow walker (crouched, heavy load) is held at the foot of the stairs and never gets
+-- onto the slope, so it is also looked for just ahead of his feet, the way he walks.
+function M.ride.ahead(pawn, cm)
+    local ride, t = M.ride, now()
+    if t - ride.looked < ride.EVERY then return false end
+    ride.looked = t
+    local a = cm:GetCurrentAcceleration()
+    local d = math.sqrt(a.X ^ 2 + a.Y ^ 2)
+    if d < 1 then return false end
+    local l = pawn:K2_GetActorLocation()
+    local x, y, foot = l.X + a.X / d * ride.AHEAD, l.Y + a.Y / d * ride.AHEAD, l.Z - pawn.CapsuleComponent:GetScaledCapsuleHalfHeight()
+    local hit, col = {}, { R = 0, G = 0, B = 0, A = 0 }
+    local found = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(pawn, { X = x, Y = y, Z = foot + 60 },
+        { X = x, Y = y, Z = foot - 60 }, 0, false, {}, 0, hit, true, col, col, 0)
+    local n = found and hit.ImpactNormal
+    return n and n.Z > 0.6 and n.Z < ride.SLOPE
+end
+
+function M.carryOnStairs(pawn, cm, key)
+    local ride, s = M.ride, remote[key]
+    if not (s and s.v and M.peerControls(key)) then ride.key = nil return end
+    if s.v.X ^ 2 + s.v.Y ^ 2 > ride.SPEED ^ 2 and (cm.CurrentFloor.HitResult.ImpactNormal.Z < ride.SLOPE or ride.ahead(pawn, cm)) then
+        ride.key, ride.at = key, now()
+    end
+    if not (M.riding(key) and hulls[key]) then return end
+    local kml = UEHelpers.GetKismetMathLibrary()
+    local tr = pawn.BasedMovement.MovementBase:K2_GetComponentToWorld()
+    local tl, tq, sc, ol, oq = tr.Translation, tr.Rotation, tr.Scale3D, cm.OldBaseLocation, cm.OldBaseQuat
+    if math.abs(tl.X - ol.X) + math.abs(tl.Y - ol.Y) + math.abs(tl.Z - ol.Z) > ride.JUMP then return end
+    local scale = { X = sc.X, Y = sc.Y, Z = sc.Z }
+    local old = { Translation = { X = ol.X, Y = ol.Y, Z = ol.Z }, Rotation = { X = oq.X, Y = oq.Y, Z = oq.Z, W = oq.W }, Scale3D = scale }
+    local new = { Translation = { X = tl.X, Y = tl.Y, Z = tl.Z }, Rotation = { X = tq.X, Y = tq.Y, Z = tq.Z, W = tq.W }, Scale3D = scale }
+    local at = kml:TransformLocation(new, kml:InverseTransformLocation(old, pawn:K2_GetActorLocation()))
+    local turn = wrap(ride.yaw(new.Rotation) - ride.yaw(old.Rotation))
+    pawn:K2_SetActorLocation(at, false, {}, true)
+    if math.abs(turn) > 0.0001 then
+        local r = pawn:K2_GetActorRotation()
+        pawn:K2_SetActorRotation(Rot(RotP(r) or 0, r.Yaw + turn, r.Roll), true)
+        local pc = localPC()
+        local c = pc:GetControlRotation()
+        pc:SetControlRotation(Rot(RotP(c) or 0, c.Yaw + turn, c.Roll))
+    end
+    cm.OldBaseLocation, cm.OldBaseQuat = new.Translation, new.Rotation
+end
+
 local function carryAirborne()
     local pawn = localPC().Pawn
     if not (pawn and pawn:IsValid()) or M.isBoat(pawn) then endCarry() return end
@@ -1892,7 +2000,11 @@ local function carryAirborne()
         local b = boatUnder(pawn)
         setImpart(cm, addr, b == nil)
         endCarry()
-        if b then carry.key, carry.loc, carry.rot = keyOf(b), b:K2_GetActorLocation(), b:K2_GetActorRotation() end
+        if b then
+            local key = keyOf(b)
+            M.carryOnStairs(pawn, cm, key)
+            carry.key, carry.loc, carry.rot = key, b:K2_GetActorLocation(), b:K2_GetActorRotation()
+        end
         return
     end
     if mode ~= MOVE_FALLING or not carry.key then endCarry() return end
@@ -2337,6 +2449,9 @@ function M.tick()
                 sendState(key, actor, false)
             elseif remote[key] and now() - remote[key].t > 1.0 then
                 log("båt %s: inga uppdateringar, släpper", key)
+                -- Off for the stairs (M.ride): follow(), which turns it on, no longer runs, and the
+                -- boat hung stiff when the other player was gone (bench 2026-12-27).
+                if not remote[key].held then setHullPhysics(key, actor, true, nil, true) end
                 remote[key] = nil
                 stillBody(actor)
             end
@@ -2471,6 +2586,8 @@ function M.reset()
     M.restarted, FC.rtInWorld = nil, nil
     M.resetCreep()
     M.resetLevel()
+    M.ride.key = nil
+    M.ease = { OFF = M.ease.OFF, MAX = M.ease.MAX, TAU = M.ease.TAU }
     lastPlaced, tickMyKey = {}, nil
     movementOff, clockOffset, catchup, orderedBoats, hold, rest, hulls = {}, {}, {}, {}, {}, {}, {}
     boats, lastScan, remote, peerAuthority, described, lastPawnClass, bodies, bodySearch, lastSent = {}, -100, {}, {}, {}, nil, {}, {}, {}

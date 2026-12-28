@@ -418,7 +418,7 @@ local function fastenOnBoat(a)
     local l = root:K2_GetComponentLocation()
     local b = boatAbove(a)
     if not (b or props.onBoat(l)) then return false end
-    props.weldOnBoat(root, l, b)
+    props.weldOnBoat(root, l, b or props.boatAt(l))
     if not StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary"):IsPrimitiveWelded(root) then
         for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
             local okG, c = pcall(function() return e:get() end)
@@ -466,7 +466,8 @@ local function buildRemote(key, classPath, loc, rot, peerModuleId, itemPath, m)
     pcall(function() a:SetActorEnableCollision(false) end)
     place(a, loc, rot, m, 13)
     local placed = pathOf(a)
-    local okB, onBoat = pcall(fastenOnBoat, a)
+    local okB, onBoat = true, false
+    if m[20] ~= "w" then okB, onBoat = pcall(fastenOnBoat, a) end
     if not okB then log("bygge: fästa på båten: %s", tostring(onBoat)) end
     log("bygge: %s på båten: %s", placed, tostring(okB and onBoat))
     if okB and onBoat then placed = nil end
@@ -523,15 +524,28 @@ function M.arm()
     end
 end
 
+-- Whether the module sits on a boat is only known where it was built: a fuel extender
+-- put on a platform beside the moored boat lay within the boat's bounds, and the other
+-- game welded it to the hull (report 20261226-131536-6366).
+local function standsOn(a)
+    if boatAbove(a) then return "b" end
+    local p = a:GetAttachParentActor()
+    if p and p:IsValid() then return "w" end
+    return props.deckBoat(a:K2_GetActorLocation(), a, true) and "b" or "w"
+end
+
 local function sendBuilt(f, a, id)
     local cls = pathOf(a:GetClass())
     local v, r = a:K2_GetActorLocation(), a:K2_GetActorRotation()
     if f.item then M.learn(f.item, cls) end
     props.markOwn(id)
+    local mount = { mountOf(a) }
+    local okS, on = pcall(standsOn, a)
+    mount[8] = okS and on or ""
     net.send("built", f.key, cls, string.format("%.1f", v.X), string.format("%.1f", v.Y), string.format("%.1f", v.Z),
         string.format("%.2f", RotP(r) or 0), string.format("%.2f", r.Yaw or 0), string.format("%.2f", r.Roll or 0),
-        props.wire(id), f.item or "", mountOf(a))
-    log("bygge: min blueprint %s byggd till %s (id %s)", f.key, cls, id)
+        props.wire(id), f.item or "", table.unpack(mount))
+    log("bygge: min blueprint %s byggd till %s (id %s), fäst vid %s, på %s", f.key, cls, id, mount[1], mount[8])
 end
 
 -- A portable module (petrol generator, 2026-11-20) is not attached to

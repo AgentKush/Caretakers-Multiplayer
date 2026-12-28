@@ -108,6 +108,11 @@ class LanLink:
             if addr == self.peer:
                 self.peer_heard = now
                 out.append(pkt)
+            elif self.hosting and pkt.startswith(b"hello|"):
+                try:
+                    self.sock.sendto(b"full|0", addr)
+                except OSError:
+                    pass
         return out
 
     def receive_q(self):

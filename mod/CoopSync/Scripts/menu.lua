@@ -8,6 +8,7 @@ local M = {}
 local T = require("text")
 local net = require("net")
 local bugreport = require("bugreport")
+local reportbox = require("reportbox")
 local options = require("options")
 local modsync = require("modsync")
 local UEHelpers = require("UEHelpers")
@@ -192,6 +193,15 @@ local function shownDialog()
     end
 end
 
+-- The Options window shows the game's own settings until ours are drawn in it, so it stays
+-- unseen that long: pressing Multiplayer looked like jumping between windows (user 2026-12-27).
+function M.veil(on)
+    if not on and not win.veiled then return end
+    local d = shownDialog()
+    if d then pcall(function() d:SetRenderOpacity(on and 0 or 1) end) end
+    win.veiled = on and d ~= nil or nil
+end
+
 local function ownDialog()
     if not win.addr then return nil end
     local d = shownDialog()
@@ -239,7 +249,7 @@ end
 local function readBox(menu, key)
     local w = boxWidget(menu, key)
     if not w then return drafts[key] or "" end
-    local ok, t = pcall(function() return w.EditableTextBox:GetText():ToString() end)
+    local ok, t = pcall(function() return reportbox.inner(w):GetText():ToString() end)
     if ok and t then drafts[key] = t end
     return drafts[key] or ""
 end
@@ -453,6 +463,7 @@ local function entries()
     local function statusLine()
         local status = lobby.statusText()
         if friends.message then status = friends.message end
+        if lobby.versionWarning then add(lobby.versionWarning, false) end
         if status ~= "" or lobby.modWarning then
             add((lobby.modWarning and T("mods_differ", lobby.modWarning) or status), false)
         end
@@ -623,7 +634,7 @@ local function entries()
             add(T("mods_apply"), function() modsync.apply() end, "help_mods_apply")
         end
     elseif page == "report" then
-        box("report", "report_hint", 200, "help_report", true)
+        box("report", "report_hint", reportbox.MAX, "help_report", true)
         if bugreport.status() ~= "" then add(bugreport.status(), false) end
         if bugreport.canSend() then add(T("send"), function() bugreport.send(reportWhich, typed("report")) end, "help_send") end
         if reportWhich == "last" and bugreport.pendingCrash then
@@ -970,6 +981,15 @@ local function renderWindow(d, list, tab)
         return row
     end
     local function textBox(x, parent, size)
+        if x.box == "report" then
+            local b = reportbox.create(owner, owner.WidgetTree, T(x.hint))
+            if b then
+                applySlot(panel:AddChild(b), tplList and slotOf(tplList))
+                ours[b:GetAddress()] = false
+                return b
+            end
+            log("meny: flerradsrutan gick inte att skapa, spelets ruta används")
+        end
         local b = make(BOX_CLASS, tplList, nil, parent, size)
         if not b then return nil end
         pcall(function() b.MaxTextLength = x.max or 40 end)
@@ -983,7 +1003,11 @@ local function renderWindow(d, list, tab)
         if x.box then
             local b = textBox(x)
             if b then
-                pcall(function() b:SetEditTextNoDelegate(FText(drafts[x.box] or "")) end)
+                if x.box == "report" then
+                    pcall(function() reportbox.inner(b):SetText(FText(drafts.report or "")) end)
+                else
+                    pcall(function() b:SetEditTextNoDelegate(FText(drafts[x.box] or "")) end)
+                end
                 boxes[x.box] = b:GetAddress()
                 if x.focus then focusKey = x.box end
                 help(b, x, T(x.hint or "name_hint"))
@@ -1060,6 +1084,22 @@ local function onActivated(widget)
     if ok and a and ours[a] ~= nil then addClick(a, "händelse") end
 end
 
+-- Developer maps opens inside the press itself (see renderMain) and shutCheat closes it a
+-- tick later; unseen from the start it never flashes by.
+local function afterActivated(ctx, widget)
+    pcall(onActivated, type(widget) == "userdata" and widget or ctx)
+    local pressed = false
+    -- After a call the second value can be what it returned instead of a button.
+    for _, w in ipairs({ ctx, type(widget) == "userdata" and widget or nil }) do
+        local ok, a = pcall(function() local o = w:get() return type(o) == "userdata" and o:GetAddress() end)
+        pressed = pressed or ok and a == mpAddr
+    end
+    if not (pressed and mpAddr) then return end
+    for _, w in ipairs(FindAllOf("BP_Dialog_Cheat_Maps_C") or {}) do
+        if w:IsValid() and isLive(w) then w:SetRenderOpacity(0) end
+    end
+end
+
 local function hook()
     if hooked then return end
     hooked = true
@@ -1077,7 +1117,7 @@ local function hook()
     for _, path in ipairs(paths) do
         local ok, err = pcall(RegisterHook, path,
             function(ctx, widget) if widget then pcall(onActivated, widget) else pcall(onActivated, ctx) end end,
-            function(ctx, widget) if widget then pcall(onActivated, widget) else pcall(onActivated, ctx) end end)
+            function(ctx, widget) pcall(afterActivated, ctx, widget) end)
         log("menyhook %s: %s", path, ok and "ok" or tostring(err))
     end
 end
@@ -1207,10 +1247,12 @@ local function window(menu, wanted)
         if not win.openedAt or os.time() - win.openedAt >= 3 then
             win.openedAt = os.time()
             local ok, err = pcall(function() menu.OptionsBtn:Click() end)
+            M.veil(true)
             log("meny: öppnar rutan (%s)", ok and "ok" or tostring(err))
         end
         return nil
     end
+    if not wanted then M.veil(false) end
     if not wanted and d then
         pcall(function() d.BackBtn:Click() end)
         win.addr, win.tab, win.sig = nil, nil, nil
@@ -1236,6 +1278,30 @@ local function shutCheat()
     return shut
 end
 
+-- With a real mouse the game opens Developer maps unheard by our hooks, and it was seen until
+-- shutCheat found it, up to 0.4 s (user 2026-12-28). Looked for every frame on the title
+-- screen: a press is handled before this runs and drawn after it. Set beforehand it does
+-- not help: the game sets its opacity to 1 as it opens (bench 2026-12-28, menyblink.lua).
+function M.hideCheat()
+    for _, w in ipairs(require("native").all("BP_Dialog_Cheat_Maps_C", 0x10) or {}) do
+        if w:IsValid() and isLive(w) and w:IsInViewport() and w:GetRenderOpacity() > 0 then
+            w:SetRenderOpacity(0)
+            cheatScan = -1
+            log("meny: Developer maps dold i samma bildruta")
+        end
+    end
+end
+
+function M.watchCheat()
+    if M.watching then return end
+    M.watching = true
+    LoopInGameThreadWithDelay(1, function()
+        if not mainRendered then M.watching = false return true end
+        pcall(M.hideCheat)
+        return false
+    end)
+end
+
 -- Runs on the title screen only.
 function M.tick()
     -- The cheat button is hidden, so Developer maps only opens from our Multiplayer button
@@ -1249,6 +1315,7 @@ function M.tick()
     local menu = findMenu(win.addr ~= nil or win.openedAt ~= nil)
     friends.setActive(menu ~= nil and (page == "join" or page == "options" or page == "friend"))
     if not menu then
+        M.veil(false)
         mainRendered, win.addr, win.openedAt, win.tab, win.sig = nil, nil, nil, nil, nil
         return
     end
@@ -1271,13 +1338,14 @@ function M.tick()
         local d = ownDialog()
         if d then showHelp(d, win.help) end
     end
-    if os.clock() - lastCheck < 0.25 and #q == 0 then return end
+    if os.clock() - lastCheck < 0.25 and #q == 0 and not win.openedAt then return end
     lastCheck = os.clock()
     if menu:GetAddress() ~= mainRendered then
         local ok, err = pcall(renderMain, menu)
         if not ok then log("meny-ritfel: %s", tostring(err)) end
         mainRendered = menu:GetAddress()
     end
+    M.watchCheat()
     if ask.quit then
         ask.quit = false
         quitToInstall()
@@ -1301,7 +1369,7 @@ function M.tick()
     if focusKey then
         -- Typing goes to the box only once it has keyboard focus.
         local w = boxWidget(menu, focusKey)
-        if w and pcall(function() w.EditableTextBox:SetKeyboardFocus() end) then focusKey = nil end
+        if w and pcall(function() reportbox.inner(w):SetKeyboardFocus() end) then focusKey = nil end
     end
     -- The name is saved as it is typed, on both Host and Join (user 2026-12-13).
     if boxes.name then
@@ -1318,6 +1386,7 @@ function M.tick()
     else
         showHelp(d, win.help)
     end
+    M.veil(false)
 end
 
 return M

@@ -411,6 +411,39 @@ local heldSent = {}          -- key -> held as last sent for an own cable with a
 -- keeps at the puppet's hand.
 local function weaponSocket(sk) return sk ~= "-" and sk:find("DA_Weapon_", 1, true) ~= nil end
 
+-- How an own cable with a loose end came to rest, sent once after it was let go: the
+-- cable message carries where it was let go, and the copy lay up to 8 m off. The whole
+-- shape, for the end follows the particles: placed alone it sprang back as soon as the
+-- cable woke (bench 2026-12-27, kabelvack.lua). Not for every loose end all the time: a cable from the save is nobody's
+-- copy, and the two games would move it back and forth.
+M.rest = { due = {}, SECONDS = 20, STILL = 5 }
+
+function M.rest.hull(c)
+    local ok, hull = pcall(M.rest.boatOf, c)
+    return ok and hull or nil
+end
+
+function M.rest.look(key, c, a, b)
+    local r = M.rest.due[key]
+    if not r then return end
+    if now() > r.untilT or (a == "-") == (b == "-") then M.rest.due[key] = nil return end
+    local held, x, y, z = looseEnd(c, a, b)
+    if held ~= "0" then r.at = nil return end
+    local pts, hull = { { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) } }, M.rest.hull(c)
+    for _, q in ipairs(M.rest.pointsOf(c)) do pts[#pts + 1] = q end
+    if hull then pts = M.rest.toFrame(pts, hull, true) end
+    local p = table.remove(pts, 1)
+    local o = r.at
+    r.at = p
+    if not o or math.abs(p.X - o.X) + math.abs(p.Y - o.Y) + math.abs(p.Z - o.Z) > M.rest.STILL then return end
+    M.rest.due[key] = nil
+    if #pts < 2 then return end
+    local _, len = lengthOf(c)
+    for i, q in ipairs(pts) do pts[i] = string.format("%.0f,%.0f,%.0f", q.X, q.Y, q.Z) end
+    net.send("cend", key, a == "-" and "A" or "B", table.concat(pts, ";"), len, hull and require("boat").keyOf(hull) or "")
+    log("kabel %s: lösa änden ligger still, skickas", key)
+end
+
 local function sendCable(key, c, a, b)
     local weapon = weaponSocket(a) or weaponSocket(b)
     if weaponSocket(a) then a = "-" end
@@ -489,8 +522,10 @@ local function setLength(c, maxLen, len)
         else
             -- The game saves the segments, not CableLength: copies given only
             -- the length came back 96 cm long after loading (2026-11-17).
-            -- One segment is 12 cm; a negative count removes.
-            local steps = math.floor((len - (c.Cable.CableLength or 0)) / SEGMENT_CM + 0.5)
+            -- A negative count removes. A segment is 20 cm since Update 8, not 12: copies
+            -- got 1260 cm for 820 and were cut to 520 (bench 2026-12-27, kabelkropp.lua).
+            local have, segs = c.Cable.CableLength or 0, c.Cable.NumSegments or 0
+            local steps = math.floor((len - have) / (have > 0 and segs > 0 and have / segs or SEGMENT_CM) + 0.5)
             if steps ~= 0 then c:AddSegments(0, steps) end
         end
     end)
@@ -749,7 +784,11 @@ function M.plugLost(c, key, a, b)
     local want = sock and M.socketKeyOf(sock)
     -- Too short for the way, the game drops it again within a second, on every load (report
     -- 20261226-181523-e880, where the game crashed in its cable collision right after).
-    if want and M.np.tooShort(c, a == "-" and want or a, b == "-" and want or b) then
+    -- A cable whose socket came late lies reeled in, however long it was: by hand the game
+    -- pays it out. All 11 were refused and lay loose after every load (report
+    -- 20261227-230502-e57a), so it is paid out first, up to its own longest.
+    if want and M.np.tooShort(c, a == "-" and want or a, b == "-" and want or b)
+        and not M.np.payOut(c, M.np.span(a == "-" and want or a, b == "-" and want or b)) then
         l.n = M.LOST_TRIES
         log("kabel %s: för kort för %s, lämnas lös", key, want)
         return false
@@ -765,7 +804,52 @@ function M.plugLost(c, key, a, b)
     return false
 end
 
+-- A player put back by the friend from far off (respawn, 850 m) had the boat's cables come
+-- apart in their own game while it loaded, standing next to them. Some 40 were sent as
+-- pulled out, the host took its own apart and the cable came back as items (report
+-- 20261228-002453-6bcf). After a jump only an end in the player's hand counts as pulled;
+-- what the game has not plugged in again by itself afterwards is plugged in here.
+M.jump = { FAR = 5000, SPEED = 5000, GRACE = 20, untilT = 0, kept = {} }
+
+function M.jump.watch()
+    local pawn = localPC().Pawn
+    if not (pawn and pawn:IsValid()) then return end
+    local l, t, was = pawn:K2_GetActorLocation(), now(), M.jump.at
+    M.jump.at = { X = l.X, Y = l.Y, Z = l.Z, t = t }
+    if not was then return end
+    local d = math.sqrt((l.X - was.X) ^ 2 + (l.Y - was.Y) ^ 2 + (l.Z - was.Z) ^ 2)
+    if d < M.jump.FAR or d < M.jump.SPEED * (t - was.t) then return end
+    M.jump.untilT = t + M.jump.GRACE
+    log("kablar: jag flyttades %.0f m, ändar som lossnar av sig själva skickas inte på %d s", d / 100, M.jump.GRACE)
+end
+
+-- True when the change is the world loading, not the player.
+function M.jump.quiet(c, key, prev, st, a, b)
+    local kept = M.jump.kept[key]
+    if now() >= M.jump.untilT or not (kept or plugCount(st) < plugCount(prev)) then return false end
+    local okH, held = pcall(looseEnd, c, a, b)
+    if okH and held == "1" then M.jump.kept[key] = nil return false end
+    if not kept then
+        kept = {}
+        kept.a, kept.b = prev:match("^(.-)|(.-)|")
+        M.jump.kept[key] = kept
+    end
+    -- Plugged somewhere it was not before: the player's doing.
+    if (a ~= "-" and a ~= kept.a) or (b ~= "-" and b ~= kept.b) then M.jump.kept[key] = nil return false end
+    return true
+end
+
+function M.jump.restore(c, key, a, b)
+    local kept = M.jump.kept[key]
+    if not kept or now() < M.jump.untilT then return end
+    M.jump.kept[key] = nil
+    if a == kept.a and b == kept.b then return end
+    log("kabel %s: fortfarande lös efter flytten (%s|%s), kopplas in igen i %s|%s", key, a, b, kept.a, kept.b)
+    M.jump.plug(c, key, kept.a, kept.b)
+end
+
 local function pollCables()
+    pcall(M.jump.watch)
     if #pendingCables > 0 then return end
     if not pass then
         if now() - lastPoll < CABLE_POLL_SECONDS then return end
@@ -932,6 +1016,12 @@ local function pollCables()
                         plugsChanged = false
                     end
                 end
+                if not first and prev and plugsChanged and not c.bMooringCable and (applyingCable[key] or 0) <= now()
+                    and M.jump.quiet(c, key, prev, st, a, b) then
+                    prev = st
+                    plugsChanged = false
+                end
+                M.jump.restore(c, key, a, b)
                 -- An end that comes out with no player within 50 m is the world loading
                 -- or unloading around it: a guest back from 1.4 km away sent two cables
                 -- on the boat as unplugged and the host remade them (bench 2026-12-17;
@@ -951,6 +1041,7 @@ local function pollCables()
                         if not isCopy then claimBoatForMooring(c, key) end
                     end
                     sendCable(key, c, a, b)
+                    if plugsChanged and not c.bMooringCable then M.rest.due[key] = { untilT = now() + M.rest.SECONDS } end
                 elseif not first and not isCopy and heldSent[key] and heldSent[key] ~= "2" and (a == "-") ~= (b == "-")
                     and (applyingCable[key] or 0) <= now() then
                     -- Let go or picked up without a plug change.
@@ -958,8 +1049,10 @@ local function pollCables()
                     if okH and held ~= heldSent[key] then
                         log("kabel %s: lösa änden %s", key, held == "1" and "upplockad" or "släppt")
                         sendCable(key, c, a, b)
+                        if held == "0" and not c.bMooringCable then M.rest.due[key] = { untilT = now() + M.rest.SECONDS } end
                     end
                 end
+                if M.rest.due[key] then pcall(M.rest.look, key, c, a, b) end
             end
         end
     end
@@ -1576,6 +1669,21 @@ function M.np.apart(dist, len)
     return dist > M.np.MAX_CABLE_CM
 end
 
+-- Longer for the way dist; false when that is more than its longest (MaxLengthBase, 20 m;
+-- MaxLength is 0 on the game's own cables).
+function M.np.payOut(cable, dist)
+    local need, max = dist * 1.1, math.max(cable.MaxLength or 0, cable.MaxLengthBase or 0)
+    if max <= 0 or dist > max then return false end
+    local ok, err = pcall(function()
+        local have, segs = cable.Cable.CableLength or 0, cable.Cable.NumSegments or 0
+        if have <= 0 or segs <= 0 then return end
+        local steps = math.ceil((math.min(need, max) - have) / (have / segs))
+        if steps > 0 then cable:AddSegments(0, steps) end
+    end)
+    if not ok then log("kabel: förlängning %s", tostring(err)) end
+    return ok and (cable.Cable.CableLength or 0) * 1.5 + 200 >= dist
+end
+
 function M.np.tooShort(cable, sockA, sockB)
     local dist, len = M.np.span(sockA, sockB), cable.Cable.CableLength or 0
     return dist ~= nil and len > 0 and dist > len * 1.5 + 200
@@ -1701,6 +1809,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     local lengthLater = isCopy and bothWanted
     if isCopy then
         if not lengthLater then setLength(cable, maxLen, len) end
+        if len and len > 0 then M.copyLen[key] = len end
         -- The game saves ItemsConsumed and rebuilds the length from it on
         -- load: copies saved with 0 came back 96 cm long (2026-11-17).
         local consumed = consumedOf[key]
@@ -2122,6 +2231,7 @@ local MISSING_WAIT = 6
 
 local function handleCable(msg)
     local key, class = msg[3], msg[4]
+    M.jump.kept[key] = nil
     limited[key] = nil
     local sockA, sockB = bodyEnd(msg[5]), bodyEnd(msg[6])
     local maxLen, len = tonumber(msg[7]), tonumber(msg[8])
@@ -2442,6 +2552,32 @@ function FZ.toFrame(pts, b, inverse)
         out[i] = { X = r.X, Y = r.Y, Z = r.Z }
     end
     return out
+end
+
+M.rest.boatOf, M.rest.toFrame, M.rest.pointsOf = FZ.boatOf, FZ.toFrame, pointsOf
+
+function M.rest.receive(msg)
+    local key = msg[3]
+    local c = resolve(key)
+    if not (c and c:IsValid()) or follow[key] or grabbing(c) then return end
+    local a, b = plugsOf(c)
+    if (a == "-") == (b == "-") or (msg[4] == "A") ~= (a == "-") then return end
+    local pts = {}
+    for x, y, z in (msg[5] or ""):gmatch("(%-?%d+),(%-?%d+),(%-?%d+)") do
+        pts[#pts + 1] = { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
+    end
+    if #pts < 2 then return end
+    if msg[7] and msg[7] ~= "" then
+        local hull = require("boat").find(msg[7])
+        if not hull then return end
+        pts = FZ.toFrame(pts, hull, false)
+    end
+    M.rest.due[key] = nil
+    applyingCable[key] = now() + 3
+    setLength(c, nil, tonumber(msg[6]))
+    M.copyLen[key] = tonumber(msg[6])
+    c[a == "-" and "SphereA" or "SphereB"]:K2_SetWorldLocation(a == "-" and pts[1] or pts[#pts], false, {}, true)
+    FZ.write(key, c, pts, false)
 end
 
 local function sendShapes()
@@ -3089,6 +3225,7 @@ end
 M.findSocket, M.stateOf, M.keyOf, M.resolve = findSocket, stateOf, keyOf, resolve
 M.resolveKey = resolve
 M.keyOf = keyOf
+M.jump.plug = function(c, key, a, b) applyCable(c, key, a, b) end
 -- "<key>#<socket name>", as cables name sockets (placed.lua).
 function M.socketKeyOf(sock)
     local owner = sock:GetOwner()
@@ -3150,6 +3287,11 @@ function M.handle(msg)
     if msg[1] == "sockact" then handleSocketAct(msg) return true end
     if msg[1] == "cdir" then handleDir(msg) return true end
     if msg[1] == "cshape" then pcall(handleShape, msg) return true end
+    if msg[1] == "cend" then
+        local ok, err = pcall(M.rest.receive, msg)
+        if not ok then log("kabel %s: lösa ändens läge: %s", tostring(msg[3]), tostring(err)) end
+        return true
+    end
     if msg[1] == "give" then receiveGive(msg) return true end
     if msg[1] == "charge" then
         if not isHost then receiveCharges(msg) end
@@ -3175,7 +3317,7 @@ function M.reset()
     mooringCopies, mooringPlugged, emptiedAt, returned, lastMooringCheck = {}, {}, {}, {}, 0
     follow, givenAway, lastCharge, chargeSent, typesOf, agreed = {}, {}, -100, {}, {}, {}
     M.HAND.at, M.HAND.done, M.HAND.tryAt, M.HAND.left = {}, {}, -100, nil
-    FZ.list, M.copyLen, M.copyOf, FZ.rest, FZ.rewritten = {}, {}, {}, {}, {}
+    FZ.list, M.copyLen, M.copyOf, FZ.rest, FZ.rewritten, M.rest.due = {}, {}, {}, {}, {}, {}
     goneEarly, consumedOf, looseInfo, retries, dirStates, chargeMiss = {}, {}, {}, {}, {}, {}
     spawnLog, skippedMooring, blockedEnds, deferred, limited, missingSince = {}, {}, {}, {}, {}, {}
     lastShapeRound, shapeQueue, shapeSent, shapeWanted, shapeLast, shapeLogged, shapeBuilt, shapeSkip = -100, {}, {}, {}, {}, {}, {}, {}
@@ -3188,6 +3330,7 @@ function M.reset()
     require("levelmade").reset()
     M.seenKeys = {}
     M.lost = {}
+    M.jump.at, M.jump.untilT, M.jump.kept = nil, 0, {}
 end
 
 return M

@@ -55,6 +55,7 @@ local REST_MOVE, REST_TICKS = 3, 10
 local WELD_IGNORE = { 6, 22 }
 local WELDED_TYPE, LOOSE_TYPE = 22, 5
 M.isHost = false
+M.seaJunk = {}      -- host: own ids of loose things ocean.lua sent that the other player has not touched
 M.sentDrops = {}    -- own ids drops.lua sent, so ocean.lua does not send them again
 M.claimedPaths = {} -- actor paths drops.lua made as copies of the peer's drops
 local missing = {}
@@ -138,6 +139,13 @@ M.zeroPaired = {}
 local function isZero(id) return id == "0" or (id or ""):match("^z[hg]%d+$") ~= nil end
 local identNone = {}   -- peer ids whose item is not here: our thing with that id is another one
 local removedZero = {}  -- addresses of items without a save id removed on the peer's word
+-- A module or extender without a save id is the game's see-through preview of one being
+-- placed. Its end went out as a removal when the player turned it away or was slow to
+-- place it; it waited at the host, and took the guest's real extender 45 cm off the
+-- second it was built, so the guest's cables had nothing to sit in (report 0a19).
+local function isPreview(id, className)
+    return id == "0" and className ~= nil and (className:find("^BP_Cable_Extender") or className:find("^BP_Module_")) ~= nil
+end
 
 local DOOR_CLASS = "/Game/Blueprints/Modules/Utility/Door/BP_DoorBase.BP_DoorBase_C"
 
@@ -323,6 +331,13 @@ end
 
 function M.hasAlias(peerId) return aliased[peerId] ~= nil end
 
+-- The peer's thing peerId is ours pc, which the level made without a save id (ocean.lua).
+function M.pairZero(peerId, pc)
+    local id = idOf(pc)
+    if id then M.alias(peerId, id, pc) else aliased[peerId] = pc end
+    M.zeroPaired[pc:GetOwner():GetAddress()] = true
+end
+
 -- The player character and what hangs on it (equipment, weapons, named after
 -- the character) carry the same save id in both games, since both load one
 -- save. The host leaving its world sent its character as gone, and the guest
@@ -336,9 +351,30 @@ local function onPlayerBody(actor)
     return ok and res
 end
 
+-- A destroyed actor is still listed, answers IsValid and even denies that it is being
+-- destroyed until the game collects it (bench 2026-12-28, spokbord.lua). The game renames
+-- it to 32 hex digits. Address -> old name and time, since a new actor can get the address.
+M.ended = {}
+local ENDED_KEEP, endedSwept = 600, 0
+function M.noteEnded(actor)
+    M.ended[actor:GetAddress()] = { name = actor:GetFName():ToString(), t = now() }
+    if now() - endedSwept < 60 then return end
+    endedSwept = now()
+    for addr, e in pairs(M.ended) do
+        if now() - e.t > ENDED_KEEP then M.ended[addr] = nil end
+    end
+end
+function M.hasEnded(actor)
+    local e = M.ended[actor:GetAddress()]
+    if not e then return false end
+    local name = actor:GetFName():ToString()
+    return name == e.name or (#name == 32 and name:find("^%x+$") ~= nil)
+end
+
 local function onEndPlay(ctx, reason)
     local okR, r = pcall(function() return reason:get() end)
     if not okR or r ~= END_DESTROYED then return end
+    pcall(function() M.noteEnded(ctx:get()) end)
     if os.time() < muteUntil then return end
     local actor = ctx:get()
     if onPlayerBody(actor) then return end
@@ -387,6 +423,15 @@ local function onEndPlay(ctx, reason)
         local limit = placed and M.FIXED_FAR or 3000
         far = dx * dx + dy * dy + dz * dz > limit * limit
     end)
+    -- The host's sea junk nobody touched: the game takes it away for good about 175 s
+    -- after it came. Counted as unloading, 174 pieces stayed at the guest in 75 min
+    -- (report 20261226-121410-e242). Sent if the game marks it as gone for good (flushGone).
+    local junk = far and M.seaJunk[id]
+    M.seaJunk[id] = nil
+    if junk then
+        goneQueue[#goneQueue + 1] = { id = id, wireId = wireId, name = actor:GetFullName(), addr = actor:GetAddress(), far = true }
+        return
+    end
     if far then
         log("borta långt bort, räknas som urladdning: %s (id %s)", actor:GetFullName(), id)
         return
@@ -414,6 +459,12 @@ local function onEndPlay(ctx, reason)
     if zero and not (dist2 and dist2 <= M.ZERO_REACH * M.ZERO_REACH) then
         local okN, m = pcall(function() return require("machines").nearMachine(actor:K2_GetActorLocation(), 400) end)
         if not (okN and m and m.recycler) then return end
+    elseif isPreview(id, cls) then
+        local okN, m = pcall(function() return require("machines").nearMachine(actor:K2_GetActorLocation(), 400) end)
+        if not (okN and m and m.recycler) then
+            log("borta: %s utan spar-id, förhandsvisning, skickas inte", g.name)
+            return
+        end
     end
     -- The boat's level instance (its crates, furniture, modules) loads again under a
     -- new name when the player comes back from far away, and its actors end play as
@@ -508,7 +559,15 @@ local function flushGone()
             end
         end
     end
-    local q = goneQueue
+    local q = {}
+    for _, g in ipairs(goneQueue) do
+        if g.far and not PLAYED.at[g.addr] then
+            log("borta långt bort, räknas som urladdning: %s (id %s)", g.name, g.id)
+        else
+            q[#q + 1] = g
+        end
+    end
+    goneQueue = {}
     local played, rest = 0, 0
     for _, g in ipairs(q) do
         if g.addr and PLAYED.at[g.addr] then
@@ -522,7 +581,6 @@ local function flushGone()
         for addr, t in pairs(PLAYED.at) do if now() - t > PLAYED.KEEP then PLAYED.at[addr] = nil end end
     end
     if #q == 0 and #zeroHold == 0 then return end
-    goneQueue = {}
     if rest > 25 then
         if played == 0 then
             log("%d borttagningar på en gång skickas inte (urladdning), t.ex. %s", #q, q[1].name)
@@ -800,7 +858,8 @@ local function partOfBoat(c, b)
     return under ~= nil and under:GetAddress() == ba
 end
 
-local function deckBoat(l, ignore)
+-- resting: the thing rests on something, so nothing under it means it is not on the deck.
+local function deckBoat(l, ignore, resting)
     local b = boatAt(l)
     if not b then return nil end
     local o = {}
@@ -809,7 +868,7 @@ local function deckBoat(l, ignore)
         return StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(ignore or b, l,
             { X = l.X, Y = l.Y, Z = l.Z - UNDER_DEPTH }, 0, false, ignore and { ignore } or {}, 0, o, ignore ~= nil, col, col, 0)
     end)
-    if not (ok and hit == true) then return b end
+    if not (ok and hit == true) then return not (ok and resting) and b or nil end
     local okC, own, what = pcall(function()
         local c = (o.OutHit or o).Component:get()
         return partOfBoat(c, b), c:GetFullName()
@@ -1043,13 +1102,20 @@ end
 M.weldInto = weldInto
 
 -- b: the boat when the caller knows it (a built module hangs on it, at the bow
--- or on a wall outside boatAt's deck box).
+-- or on a wall outside boatAt's deck box). Only a built module is welded: a loose thing
+-- welded into the hull can throw the boat (see watch).
 function M.weldOnBoat(comp, l, b)
+    local built = b ~= nil
     b = b or deckBoat(l, comp:GetOwner())
     local hull = b and hullOf(b)
     if not hull then
         -- Frozen over the deck but resting on the quay: it lies there like any drop.
         pcall(function() comp:SetSimulatePhysics(true) end)
+        return
+    end
+    if not built then
+        fastenWithoutWeld(comp, hull)
+        log("fryst släpp fäst på båten utan svetsning")
         return
     end
     local attached, welded = weldInto(comp, hull)
@@ -1236,19 +1302,17 @@ local function watchTick(id, w)
     -- Attached with welding, like the game's own welded crates. WeldPrimitive
     -- welded its second argument into the first: the boat into the crate.
     -- A loose piece is only fastened: a heap in the hold, welded piece by piece, rolled
-    -- the boat over (bench 2026-12-22: 120 degrees, egenhog.lua PEER=1).
-    local piece = comp:GetOwner():GetFName():ToString():find("DynamicMeshActor", 1, true) ~= nil
-    if hull and piece then
+    -- the boat over (bench 2026-12-22: 120 degrees, egenhog.lua PEER=1). So is everything
+    -- else loose: a diesel cylinder welded in against the engine threw the boat 75 degrees
+    -- over at 10 m/s (report 20261227-193621-b9f3, cylsvets.lua).
+    if hull then
         fastenWithoutWeld(comp, hull)
         sendWeld(comp, id)
         log("den andras bit %s ligger still, fäst utan svetsning", id)
-    elseif hull and weldInto(comp, hull) then
-        sendWeld(comp, id)
-        log("den andras låda %s ligger still och är svetsad", id)
     else
         sendProp(id, comp)
         net.send("rest", id)
-        log("den andras låda %s ligger still %s", id, hull and "men svetsades inte" or "utanför båten")
+        log("den andras låda %s ligger still utanför båten", id)
     end
 end
 
@@ -2083,7 +2147,8 @@ local function resolveIdent(id, pc, tag, x, y, z, quiet)
                 -- thing without one is never it: a guest's extender being built went as
                 -- id 0 and took the host's saved extender 8 m off, with its cables (20/12).
                 if free and isZero(id) and (aid:find("_UAID_", 1, true) or a:GetFullName():find("LevelInstance", 1, true)) then free = false end
-                if alive.of(apc) and (free or (not aid and isZero(id))) and itemName(a) == item then
+                -- Ours without an id: the peer's may have got one when something bumped it.
+                if alive.of(apc) and (free or not aid) and itemName(a) == item then
                     best, bestD = apc, d
                 end
             end
@@ -2232,6 +2297,7 @@ local function placeOf(e) return tonumber(e.f[2]), tonumber(e.f[3]), tonumber(e.
 
 local ensureLoaded, applyMove
 local function addPending(id, msg)
+    if isPreview(id, (msg[4] or ""):match("^@([^@]+)@")) then return end
     ensureLoaded()
     local e = { id = id, f = { msg[4], msg[5], msg[6], msg[7] }, misses = 0, tries = 0 }
     for _, o in ipairs(pendingGone) do
@@ -2253,8 +2319,10 @@ local function loadPending()
         if #parts >= 5 then
             local e = { id = parts[1], f = { parts[2], parts[3], parts[4], parts[5] }, misses = 0, tries = 0 }
             if #parts >= 11 then e.move = { parts[6], parts[7], parts[8], parts[9], parts[10], parts[11] } end
-            pendingGone[#pendingGone + 1] = e
-            n = n + 1
+            if not isPreview(e.id, (e.f[1] or ""):match("^@([^@]+)@")) then
+                pendingGone[#pendingGone + 1] = e
+                n = n + 1
+            end
         end
     end
     f:close()
@@ -2493,7 +2561,13 @@ function M.claimed(id)
     if e.weld then handleWeld(e.weld) elseif e.rest then M.settle(id) end
 end
 
+local TOUCH = { prop = true, weld = true, onback = true, letgo = true, rest = true }
 function M.handle(msg)
+    if TOUCH[msg[1]] and next(M.seaJunk) then
+        local pc = findById(msg[3])
+        local id = pc and idOf(pc)
+        if id then M.seaJunk[id] = nil end
+    end
     if msg[1] == "deckat" then
         local ok, err = pcall(DECK.handle, msg)
         if not ok then log("sak på däck %s: %s", tostring(msg[3]), tostring(err)) end
@@ -2663,7 +2737,7 @@ end
 function M.reset()
     held, heldId, releasedAt, weldSent, lastHeldSent = nil, nil, nil, false, -100
     hiddenOnBack, remote, missing, early = {}, {}, {}, {}
-    M.sentDrops, M.claimedPaths = {}, {}
+    M.sentDrops, M.claimedPaths, M.seaJunk = {}, {}, {}
     M.farFrozen = {}
     persistComps, byId, indexed, indexedAs, lastScan = {}, native.heldMap(), {}, {}, -100
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = native.heldMap(), {}, {}, {}, {}

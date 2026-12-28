@@ -239,8 +239,11 @@ class SteamLink:
     def send(self, data, reliable=True):
         if not self.peer:
             return
+        self._send_to(self.peer, data, reliable)
+
+    def _send_to(self, steam_id, data, reliable=True):
         flags = (SEND_RELIABLE if reliable else SEND_UNRELIABLE | SEND_NO_NAGLE) | SEND_AUTO_RESTART
-        ident = Identity.of(self.peer)
+        ident = Identity.of(steam_id)
         self.dll.SteamAPI_ISteamNetworkingMessages_SendMessageToUser(self.msgs, ctypes.byref(ident), data, len(data), flags, 0)
 
     def receive(self):
@@ -261,6 +264,8 @@ class SteamLink:
                 if sender == self.peer:
                     self.peer_heard = now
                     out.append(data)
+                elif data.startswith(b"hello|"):
+                    self._send_to(sender, b"full|0")
                 self.dll.SteamAPI_SteamNetworkingMessage_t_Release(buf[i])
             if n < 64:
                 return out
