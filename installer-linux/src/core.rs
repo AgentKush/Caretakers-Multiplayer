@@ -147,8 +147,13 @@ fn vdf_values_quoted(t: &str) -> Option<String> {
     vdf_tokens(t).into_iter().next()
 }
 
-fn ver(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+/// The nightlies of 0.3.01 (0.3.01-n1, -n2, ...) come before 0.3.01 itself.
+fn ver(v: &str) -> (Vec<u32>, u32) {
+    let (numbers, nightly) = match v.trim_start_matches('v').split_once("-n") {
+        Some((numbers, n)) => (numbers, n.parse().unwrap_or(0)),
+        None => (v.trim_start_matches('v'), u32::MAX),
+    };
+    (numbers.split('.').map(|p| p.parse().unwrap_or(0)).collect(), nightly)
 }
 
 pub fn is_newer(latest: &str, installed: &str) -> bool {
@@ -358,6 +363,21 @@ mod tests {
         let v = vdf_values("\"libraryfolders\" { \"0\" { \"path\"\t\t\"/a/b\" } \"1\" { \"path\" \"/c\\\\d\" } }", "path");
         assert_eq!(v, ["/a/b", "/c\\d"]);
         assert!(is_newer("0.2.30", "0.2.29") && !is_newer("0.2.29", "0.2.29") && is_newer("0.10.0", "0.9.9"));
+    }
+
+    #[test]
+    fn nightly_versions() {
+        assert!(!is_newer("0.2.98", "0.2.99-n2"));
+        assert!(is_newer("0.2.99", "0.2.99-n2"));
+        assert!(!is_newer("0.2.99-n2", "0.2.99"));
+        assert!(is_newer("0.2.99-n10", "0.2.99-n9"));
+        assert!(!is_newer("0.3.01", "0.3.02-n1"));
+    }
+
+    #[test]
+    fn two_digit_patch() {
+        assert!(is_newer("0.3.00", "0.2.99") && is_newer("0.3.01", "0.3.00") && is_newer("v0.3.10", "0.3.09"));
+        assert!(!is_newer("0.3.00", "0.3.0"));
     }
 
     /// Network test against the real latest release, in a throw-away fake game folder.
