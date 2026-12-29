@@ -172,6 +172,14 @@ def check_hooks():
     print(f"ok  hooks: none without ProcessEvent, ends with their calls, events, recorder, all out at the end; {cost}")
 
 
+def check_reinstall():
+    """main.cpp, stay_loaded: the mod reinstalled while Lua holds its functions."""
+    run = host(HERE / "reinstall.lua")
+    text = run.communicate()[0]
+    assert run.returncode == 0 and text.rstrip().endswith("done"), f"exit {run.returncode:#x}\n{text}"
+    print("ok  reinstall: the DLL stays, its functions, hooks, listeners and handles go on, none twice")
+
+
 def check_gate():
     """gate.hpp: a native function held for single objects, a float that falls with an actor."""
     text = host(HERE / "gate.lua").communicate()[0]
@@ -265,6 +273,7 @@ if __name__ == "__main__":
     check_live()
     check_fields()
     check_hooks()
+    check_reinstall()
     check_gate()
     check_spawn()
     check_persist()
