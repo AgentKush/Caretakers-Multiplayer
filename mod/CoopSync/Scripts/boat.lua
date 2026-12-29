@@ -689,6 +689,26 @@ end
 own.FAR_GAP = 0.09
 own.thinned = 0
 
+-- When the host came back from 5.5 km away the hull read (0, 0) for one to a few
+-- seconds while the boat's level loaded again; sent, the guest's boat, the guest and
+-- everything on deck went to the world's origin, and the guest's game crashed (upstream
+-- 0.2.55, bench 2026-12-12). A step over 20 m is held back for a second, and for as long
+-- as the hull stands at the origin. Not a held boat's pose, nor a state that carries a
+-- take-over (force): that one has to arrive.
+CFG.JUMP_CM, CFG.JUMP_HOLD, CFG.ORIGIN_CM = 2000, 1, 500
+function own.atOrigin(l) return math.abs(l.X) < CFG.ORIGIN_CM and math.abs(l.Y) < CFG.ORIGIN_CM end
+function own.jumped(key, prev, l, st)
+    if not prev then return own.atOrigin(l) end
+    local dx, dy = l.X - prev.l.X, l.Y - prev.l.Y
+    if dx * dx + dy * dy <= CFG.JUMP_CM ^ 2 then return false end
+    if st - prev.t >= CFG.JUMP_HOLD and not own.atOrigin(l) then return false end
+    if not prev.heldBack then
+        prev.heldBack = true
+        log("boat %s: its place jumped %.0f m in one frame (%.0f %.0f), not sent", key, math.sqrt(dx * dx + dy * dy) / 100, l.X, l.Y)
+    end
+    return true
+end
+
 local function sendState(key, actor, driving, force)
     local was = lastSent[key]
     if was and not force and M.peers and M.peers.nearest2 and now() - was.t < own.FAR_GAP
@@ -719,6 +739,7 @@ local function sendState(key, actor, driving, force)
     -- clock at the call the speed of a boat at 9 m/s swung 60-500 cm/s back and forth
     -- every send and was logged as jolts (player report 2026-12-02, 0.2.30).
     local st = M.frameNow()
+    if not h and not force and own.jumped(key, prev, l, st) then return end
     local v, w = measure(key, l, r, st)
     -- tested 2026-11-17: with both players aboard the moored boat it jolts now
     -- and then (the quay jumps for the host). A sudden change of the hull's
@@ -3390,6 +3411,29 @@ function own.engineDiag()
     if #rows > 0 then log.debug("boat engines: %s", table.concat(rows, "; ")) end
 end
 
+-- The game drops a boat's anchors as soon as its own player is more than 40 m from it
+-- (bKillSwitch, MaxPlayerPawnDistance), and knows nothing of the other players: with
+-- this one ashore while another sails, the anchors here fell again after every lift,
+-- and taken over the boat had them down with metres of cable out (bench 2026-12-29).
+-- Off while another game moves the boat. A boat that goes from one player to another
+-- has no state for a moment (adopt); the anchors fall within 0.1 s, so the rule comes
+-- back only after LEFT_AFTER seconds without one.
+own.killOff = {}        -- key -> true while the mod has this boat's switch off
+own.LEFT_AFTER = 1
+function own.dropWhenLeft(key, actor, driving)
+    local follows = not driving and M.peerControls(key)
+        and (remote[key] ~= nil or (own.quiet[key] or 0) <= own.LEFT_AFTER)
+    if follows and actor.bKillSwitch then
+        actor.bKillSwitch = false
+        if not own.killOff[key] then log("boat %s: another player steers, the anchors no longer drop when I am far away", key) end
+        own.killOff[key] = true
+    elseif not follows and own.killOff[key] then
+        actor.bKillSwitch = true
+        own.killOff[key] = nil
+        log("boat %s: the game's own rule for a boat left behind applies again", key)
+    end
+end
+
 function M.tick()
     scan()
     pcall(orderTicks)
@@ -3445,6 +3489,10 @@ function M.tick()
     if myKey and not boats[myKey] then boats[myKey] = myBoat end
     for key, actor in pairs(boats) do
         if actor:IsValid() then
+            if key:sub(1, 2) == "id" then
+                local okD, errD = pcall(own.dropWhenLeft, key, actor, key == myKey)
+                if not okD then require("faults").fold("boat-left", "boat left-behind rule error", errD) end
+            end
             if key == myKey then
                 if not iOwn(key) then
                     -- A moored boat stays held (hull physics off) when someone takes the wheel.
@@ -3493,6 +3541,11 @@ function M.tick()
                     if not okH then require("faults").fold("boat-hold", "boat mooring error", errH) end
                 end
                 sendState(key, actor, true, took)
+            elseif own.forced[key] == "pending" and not M.peerControls(key) and usable(key, actor)
+                and own.atOrigin((body(actor) or actor.RootComponent):K2_GetComponentLocation()) then
+                -- Its level is still streaming in (own.jumped): pinned now, the origin would
+                -- go out with the take-over, or be the place it is held at. The others know
+                -- of the take-over already (bclaim).
             elseif not M.peerControls(key) then
                 -- Taken from an owner that went away while the boat was not
                 -- loaded here: pinned now, before the first state goes out.
@@ -3734,7 +3787,7 @@ function M.reset()
     movementOff, catchup, orderedBoats, hold, rest, hulls = {}, {}, {}, {}, {}, {}
     boats, lastScan, remote, owner, described, lastPawnClass, bodies, bodySearch, lastSent = native.heldMap(), -100, {}, {}, {}, nil, native.heldMap(), {}, {}
     own.forced, own.quiet, own.corrected, own.tickAt, own.idle = {}, {}, {}, nil, {}
-    own.gates, own.modCache = {}, {}
+    own.gates, own.modCache, own.killOff = {}, {}, {}
     anchorParts, soft, throttleLow, anchorLiftAt, lastSet, trapLast, restartAnchors = {}, {}, {}, {}, {}, {}, {}
     LH.first, LH.hold, LH.taken = {}, {}, {}
     liftTimes, anchorRestUntil, anchorHeld, moduleHeld = {}, {}, {}, {}

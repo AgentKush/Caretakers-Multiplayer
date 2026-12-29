@@ -830,6 +830,10 @@ end
 
 local function examine(entry)
     if entry.crafted then
+        if entry.known == nil and alive.of(entry.actor) and props.recorded then
+            local id = saveId(entry.actor)
+            if id then entry.known = props.recorded(id) == true end
+        end
         if now() - entry.crafted < CRAFT_WAIT then return "retry" end
         entry.crafted = nil
         entry.t = now()
@@ -841,6 +845,11 @@ local function examine(entry)
     if not alive.of(actor) then return end
     entry.t = entry.t or now()
     if not (actor and actor:IsValid() and (entry.other or isDynamic(actor))) then return end
+    -- Asked as soon as it has an id: a save meanwhile may make a new one known too.
+    if entry.known == nil and not entry.pending and not entry.adopted and props.recorded then
+        local id = saveId(actor)
+        if id then entry.known = props.recorded(id) == true end
+    end
     if not entry.frozen and not entry.pending and farFromEverything(actor:K2_GetActorLocation(), actor) then return end
     local item = itemOf(actor)
     -- An egg sack spawned for the host's never gets CurrentVisualizeItem, so
@@ -930,6 +939,22 @@ local function examine(entry)
     local machine = M.machines and M.machines.nearMachine(loc, MACHINE_RADIUS)
     local mine = machine and M.machines.runsJob(machine)
     if d > DROP_RADIUS and not mine then return end
+    -- Loaded again, not dropped: an area coming in around the player (sent home, woken
+    -- up elsewhere) had its loot within reach taken for this player's drops, 16 pieces
+    -- at once, and every other game made a second one of each. The save's records know
+    -- those; a new one they do not know, 25 s on neither (both measured 2026-12-29).
+    -- handedAt is no help here: it is set by any inventory, those of the area's own
+    -- machines too, as they load.
+    if entry.known then
+        log.debug("loaded again beside the player, no drop: %s", actor:GetFullName())
+        -- On a boat another game moves: its physics went off as it came, and it is told
+        -- nobody, so nothing else fastens it.
+        if entry.frozen then
+            if props.deckBoat(loc, actor) and not props.ownsPhysicsAt(loc) then props.weldOnBoat(actor.RootComponent, loc) end
+            if entry.hide then props.revealOutput(actor, "loaded again") end
+        end
+        return
+    end
     -- inv.lua lays the player's worn things on the ground at restore: not drops
     -- for the other games. Only the sending is muted; the test stood at the top
     -- and also threw away the copies of everything the others dropped while this
@@ -1071,7 +1096,8 @@ local function looseList()
     L.places = places
     return L.list
 end
-function M.nearLoose(itemPath, loc, radius)
+-- noId: only one without a save id (placegone.lua).
+function M.nearLoose(itemPath, loc, radius, noId)
     local heldAddr = props.grabbedOwnerAddr and props.grabbedOwnerAddr()
     local best, bestD, n, nextD = nil, math.huge, 0, math.huge
     -- One function for the call, run only for a piece near the place: the
@@ -1086,8 +1112,9 @@ function M.nearLoose(itemPath, loc, radius)
         if not (item and pathOf(item) == itemPath) then return end
         if props.claimedPaths[pathOf(a)] then return end
         if heldAddr and a:GetAddress() == heldAddr then return end
+        if props.endedName and props.endedName(a) then return end
         local id = saveId(a)
-        if id and (props.wire(id) ~= id or props.sentDrops[id]) then return end
+        if id and (noId or props.wire(id) ~= id or props.sentDrops[id]) then return end
         n = n + 1
         if d < bestD then best, bestD, nextD = a, d, bestD else nextD = d end
     end
@@ -1673,7 +1700,12 @@ end
 
 function M.handle(msg)
     if msg[1] ~= "drop" then return false end
-    spawnQueue[#spawnQueue + 1] = parseDrop(msg)
+    local rec = parseDrop(msg)
+    spawnQueue[#spawnQueue + 1] = rec
+    -- What the world laid ("w") or a player lifted ("a") was there before.
+    if rec.mode ~= "a" and rec.mode ~= "w" and rec.loc.X and rec.loc.Y and rec.loc.Z then
+        require("placegone").dropped(rec.path, rec.loc)
+    end
     return true
 end
 

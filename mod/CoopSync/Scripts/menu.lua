@@ -179,6 +179,8 @@ end
 M.restartGame = function() restartGame() end
 -- The host's mods asked about (modsync), on the menu's own page.
 function M.showMods() page = "modsync" end
+-- The multiplayer page, for a status line the main page has no room for.
+function M.showStatus() if page == "main" then page = "mp" end end
 
 -- An invite that came while in a world (friends.lua keeps it two minutes):
 -- "Join <name>" on the title screen until it runs out. Only a click joins;
@@ -189,7 +191,7 @@ local function inviteEntry(add)
     if not inv then return end
     local name = friends.inviteName(inv)
     add(name and T("join_name", name) or T("join_invite"), function()
-        if friends.joinInvite() then page = "mp" end
+        if friends.joinInvite() or lobby.mustRestartFor("guest") then page = "mp" end
     end)
 end
 
@@ -481,13 +483,18 @@ local function updateLive(menu, list)
     if not ok then log.error("menu draw error: %s", tostring(err)) end
 end
 
-local function onActivated(widget)
-    local ok, a = pcall(function()
-        local w = widget:get()
-        return w and w:IsValid() and w:GetAddress()
-    end)
-    if ok and a and ours[a] ~= nil then addClick(a, "event") end
+-- The button is the call's own object or its first value. After a call that value can
+-- be what the call returned instead (true or false, seen on the title 2026-12-29).
+local function onActivated(ctx, widget)
+    for _, v in pairs({ widget, ctx }) do
+        local ok, a = pcall(function()
+            local w = type(v) == "userdata" and v:get()
+            return type(w) == "userdata" and w:IsValid() and w:GetAddress()
+        end)
+        if ok and a and ours[a] ~= nil then return addClick(a, "event") end
+    end
 end
+M.onActivated = onActivated
 
 local function hook()
     if hooked then return end
@@ -505,8 +512,8 @@ local function hook()
     }
     for _, path in ipairs(paths) do
         local ok, err = pcall(RegisterHook, path,
-            function(ctx, widget) if widget then pcall(onActivated, widget) else pcall(onActivated, ctx) end end,
-            function(ctx, widget) if widget then pcall(onActivated, widget) else pcall(onActivated, ctx) end end)
+            function(ctx, widget) pcall(onActivated, ctx, widget) end,
+            function(ctx, widget) pcall(onActivated, ctx, widget) end)
         if ok then log.debug("menu hook %s: %s", path, "ok") else log.error("menu hook %s: %s", path, tostring(err)) end
     end
 end

@@ -2450,7 +2450,9 @@ local function farDeadPlace()
     local st, lobby = package.loaded.store, package.loaded.lobby
     local world = lobby and lobby.world and lobby.world()
     if not (st and world) then return nil end
-    return st, world
+    -- Saved into another slot, not written yet: still the one it was loaded from.
+    local pending = package.loaded.pending
+    return st, pending and pending.isHost and pending.place() or world
 end
 
 function M.farDead()

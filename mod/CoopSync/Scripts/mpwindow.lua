@@ -658,7 +658,7 @@ local function refreshSaves(S)
             S.pinnedOn = S.btn.save and S.btn.save:GetAddress()
         end
     end
-    local d = selected(S, "saves")
+    local d = not lobby.leaving() and selected(S, "saves") or nil
     enable(S.btn.save, d ~= nil and d.kind == "slot")
     enable(S.btn.load, d ~= nil and d.name ~= nil)
     enable(S.btn.new, d ~= nil and d.kind == "slot" and d.name == nil)
@@ -1344,6 +1344,7 @@ local function build(pc, mode)
     end
     local ask = ui.buttons({
         { label = "mp_cancel", action = "no", width = 200 },
+        { label = "mp_cancel", action = "other", width = 280, keep = "other" },
         { label = "mp_cancel", action = "yes", width = 280, keep = "yes" },
     })
     S.btn.no = ask[1]
@@ -1392,9 +1393,15 @@ end
 
 -- A question before something that cannot be undone: Yes and Cancel take the
 -- place of the page's buttons until one is clicked or the tab changes.
-local function ask(S, heading, question, yesLabel, fn)
-    S.question, S.textFn = fn, nil
+-- otherText, otherFn: a second answer between the two (its text as it is shown).
+local function ask(S, heading, question, yesLabel, fn, otherText, otherFn)
+    S.question, S.textFn, S.otherwise = fn, nil, otherFn
     pcall(function() S.btn.yes:SetText(FText(T(yesLabel)), 0) end)
+    if otherFn then
+        pcall(function() S.btn.other:SetText(FText(otherText), 0) end)
+        S.help[S.btn.other:GetAddress()] = { upper(heading), question }
+    end
+    showButton(S.btn.other, otherFn ~= nil)
     pcall(function() S.foot:SetActiveWidgetIndex(#S.defs) end)
     S.help[S.btn.yes:GetAddress()] = { upper(heading), question }
     S.help[S.btn.no:GetAddress()] = { upper(heading), question }
@@ -1402,8 +1409,30 @@ local function ask(S, heading, question, yesLabel, fn)
 end
 
 local function endQuestion(S)
-    S.question, S.textFn = nil, nil
+    S.question, S.textFn, S.otherwise = nil, nil, nil
     pcall(function() S.foot:SetActiveWidgetIndex(S.tab - 1) end)
+end
+
+-- Before a world is loaded: which of the two, when its autosave is newer than its own
+-- save (lobby.newerAutosave). load(name) gets the one picked. False: nothing to ask.
+local function askNewer(S, label, name, lead, load)
+    local auto, own = lobby.newerAutosave(name)
+    if not auto then return false end
+    local keep = T("mp_open") .. " > " .. T("mp_tab_saves") .. " > " .. T("mp_save")
+    ask(S, label, (lead and lead .. "\n\n" or "") .. T("newer_question") .. "\n\n" .. T("newer_auto", when(auto.time)) .. "\n"
+        .. T("newer_slot", when(own.time)) .. "\n\n" .. T("help_newer", keep),
+        "mp_newer_auto", function() load(auto.name) end, label, function() load(name) end)
+    return true
+end
+
+-- Leaving the world for another one: saved first (lobby.saveThen), and asked once more
+-- when it could not be saved. Meanwhile the text stays, and the page's buttons wait: one
+-- of them (Delete) comes up right where Yes was, under the pointer (seen 2026-12-29).
+local function saveFirst(S, heading, yesLabel, fn)
+    lobby.saveThen(fn, function()
+        if W then ask(W, heading, T("leave_failed"), yesLabel, fn) else require("notice").saveFailed() end
+    end)
+    if lobby.leaving() then show(S, upper(heading), T("leave_saving")) end
 end
 
 -- A line to type: the text box with OK and Cancel in place of the page's
@@ -1411,7 +1440,7 @@ end
 local function askText(S, heading, text, hint, initial, max, fn)
     if not (S.input and S.input:IsValid()) then return end
     S.textFn = fn
-    S.question = nil
+    S.question, S.otherwise = nil, nil
     pcall(function() S.input.MaxTextLength = max or 80 end)
     pcall(function() S.input:SetHintText(FText(T(hint))) end)
     pcall(function() S.input:SetEditTextNoDelegate(FText(initial or "")) end)
@@ -1467,6 +1496,10 @@ local function act(S, action, over)
     local p = page(S).id
     if action == "close" then
         return M.close("close")
+    elseif action == "other" then
+        local fn = S.otherwise
+        endQuestion(S)
+        if fn then fn() end
     elseif action == "no" then
         endQuestion(S)
         show(S, upper(S.tabText[S.tab]), page(S).default())
@@ -1533,10 +1566,14 @@ local function act(S, action, over)
         local d = selected(S, "saves")
         if not (d and d.name) then return end
         local label = d.kind == "slot" and T("slot_name", d.n) or lobby.displayName(d.name)
-        ask(S, label, T("mp_load_q", label), "mp_load_yes", function()
-            log("Multiplayer window: loading %s", d.name)
-            lobby.loadWorld(d.name)
-        end)
+        local function load(name)
+            saveFirst(S, label, "mp_load_yes", function()
+                log("Multiplayer window: loading %s", name)
+                lobby.loadWorld(name)
+            end)
+        end
+        if askNewer(S, label, d.name, T("mp_load_q", label), load) then return end
+        ask(S, label, T("mp_load_q", label), "mp_load_yes", function() load(d.name) end)
     elseif action == "delete" and p == "saves" then
         -- A slot or an autosave, not the world being played (user
         -- 2026-12-09: a new world could only go into an empty slot). coopnet
@@ -1615,7 +1652,9 @@ local function act(S, action, over)
         local d = selected(S, "saves")
         if not (d and d.kind == "slot" and not d.name) then return end
         ask(S, T("slot_name", d.n), T("mp_new_q", d.n), "mp_new_yes", function()
-            lobby.newWorldFromGame("Slot" .. d.n)
+            saveFirst(S, T("slot_name", d.n), "mp_new_yes", function()
+                lobby.newWorldFromGame("Slot" .. d.n)
+            end)
         end)
     elseif action == "selfrespawn" then
         ask(S, upper(T("mp_respawn")), T("mp_respawn_q"), "mp_respawn_yes", function()
@@ -1689,7 +1728,7 @@ local function hoverLoop(myGen)
         if kind == "row" then
             local a = w:GetAddress()
             W.lastOver, W.lastOverAt = w, os.clock()
-            if W.pinnedOn ~= a then
+            if W.pinnedOn ~= a and not lobby.leaving() then
                 W.pinnedOn = nil
                 local h, d = helpOf(W, a)
                 if h then show(W, h, d) end
@@ -1793,6 +1832,8 @@ function M.mouse(msg)
         elseif kind == "row" then
             local a = w:GetAddress()
             if S.rows[a] then
+                -- An open question was about the row picked before.
+                if S.question or S.textFn then endQuestion(S) end
                 selectRow(S, w)
                 local h, d = helpOf(S, a)
                 if h then show(S, h, d) end
@@ -1834,7 +1875,7 @@ M.distanceText = distanceText
 function M.kit()
     return {
         upper = upper, show = show, setEntry = setEntry, enable = enable, showButton = showButton,
-        selectRow = selectRow, selected = selected, ask = ask, askText = askText,
+        selectRow = selectRow, selected = selected, ask = ask, askNewer = askNewer, askText = askText,
         when = when, SLOTS = SLOTS, slotWorld = slotWorld, originName = originName,
         log = log, lobby = lobby, close = M.close,
     }

@@ -181,7 +181,7 @@ def test_title_window_pages_and_their_buttons():
     for key in ("mp_j_players", "mp_j_via_lan", "mp_j_via_steam", "mp_j_ping"):
         assert key in tw, key
     # Every travel from the window closes it first (beforeTravel's reason).
-    for call in ("lobby.join(d.id)", 'lobby.join("lan:" .. d.addr)', "lobby.host(d.name, action)", "lobby.newWorld(", "lobby.joinIp(text)"):
+    for call in ("lobby.join(d.id)", 'lobby.join("lan:" .. d.addr)', "lobby.host(name, action)", "lobby.newWorld(", "lobby.joinIp(text)"):
         before = NL.join(tw.split(call, 1)[0].rsplit(NL, 3)[1:])
         assert 'K.close("start")' in before or 'K.close("host")' in before, call
     assert 'M.close("start")' + NL + "        lobby.join(e.id)" in win

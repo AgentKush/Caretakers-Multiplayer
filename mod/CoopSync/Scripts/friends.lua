@@ -260,7 +260,11 @@ function M.joinInvite()
     if not inv then return false end
     log("joining %s from a saved invite", tostring(inv.id))
     -- Refused (the own world still loading, audit #24): kept to click again.
-    if not lobby.join(inv.id) then return false end
+    -- Not one that needs a restart: it would be refused every time.
+    if not lobby.join(inv.id) then
+        if lobby.mustRestartFor("guest") then held = nil end
+        return false
+    end
     held = nil
     return true
 end
@@ -279,8 +283,10 @@ end
 -- player accepted it in Steam just now); inside a world lobby refuses it and
 -- it is kept instead.
 function M.joinRequest(host)
-    if lobby.join(host) then
+    local ok, why = lobby.join(host)
+    if ok or lobby.mustRestartFor("guest") then
         held = nil
+        if why == "restart" then require("menu").showStatus() end
     else
         keepInvite(host)
     end

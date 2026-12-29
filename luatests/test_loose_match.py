@@ -258,7 +258,7 @@ def test_the_game_removing_untouched_loot_sends_no_place(game):
     assert table(game.eval('gones()')) == []
     game.run('b, pcb = iron(-9223372031000000003, 50) ends(pcb, 0)')
     out = table(game.eval('gones()'))
-    assert out == ["gone|-9223372031000000003"]              # its id only, no place
+    assert out == ["gone|-9223372031000000003|BP_DynamicMeshActor_C|/Game/Items/DA_Iron.DA_Iron"]   # what it is, no place
 
 
 def test_a_bare_id_goes_with_item_and_place_a_made_one_without(game):

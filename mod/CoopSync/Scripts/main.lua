@@ -755,6 +755,10 @@ local function handle(msg, inWorld)
         inbox.keepEarly(msg)
         return
     end
+    -- The host has left its world: what the guests sent while the title screen loaded is
+    -- about things the game has freed. A battery a guest carried was moved, and the
+    -- host's game crashed (upstream 0.2.93, bench 2026-12-25).
+    if role == "host" and not inWorld then return end
     -- The host's ledger digests (drift.lua): after the settle gate, a guest
     -- still loading has nothing to compare (and inbox.lua's EARLY_SKIP drops them).
     if msg[1] == "sum" then drift.apply(msg) return end
@@ -822,8 +826,8 @@ local function pumpNet(fromFrame)
     e.sum, e.max = e.sum + ms0, math.max(e.max, ms0)
     sectionCost["read"] = e
     if fromFrame then msgs = inbox.split(msgs) else msgs = inbox.take(msgs) end
-    -- Whether the guest is in the world, read once for the batch and only
-    -- when a guest has something to handle (the host never asks): the level
+    -- Whether this game is in the world, read once for the batch and only
+    -- when there is something to handle: the level
     -- cannot change inside one Lua call (travel waits for the engine), so it
     -- is the same for every message. Modules must not read levelName per
     -- message (P11). Read lazily: a message in the batch can make this game
@@ -837,10 +841,12 @@ local function pumpNet(fromFrame)
             break
         end
         local c1 = os.clock()
-        if inWorld == nil and role == "guest" then
+        if inWorld == nil and role then
             if fromFrame or curLevel == nil then
                 local okL, lv = pcall(levelName)
                 inWorld = okL and lv == "VoyageWorld2"
+                -- Not to be read: the host goes on, a line dropped is lost.
+                if role == "host" and not (okL and lv) then inWorld = true end
             else
                 inWorld = curLevel == "VoyageWorld2"
             end

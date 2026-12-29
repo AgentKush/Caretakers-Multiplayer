@@ -5,7 +5,7 @@ for two minutes, the title screen offers "Join <name>" and the pause menu
 shows a row for it. Nothing ever joins by itself.
 """
 from conftest import SCRIPTS
-from test_lobby import _guest_in_world, _host_in_world, _lobby, _sent
+from test_lobby import _guest_in_world, _host_in_world, _lobby, _sent, forget_role
 
 HOST = "76561190000000007"
 
@@ -174,6 +174,7 @@ def test_host_on_the_title_ends_its_session_before_the_join(game):
     _friends(game)
     game.run('LEVEL = "Empty"')
     game.run("pump()")                                  # hostmove; on the title
+    forget_role(game)
     _invite(game)                                       # within the 5 s
     assert lobby.role() == "guest" and lobby.isJoining()
     out = game.out_lines()

@@ -116,7 +116,7 @@ def test_a_copy_the_game_threw_out_itself_is_not_sent_as_gone(game):
     game.run('props.thrownOut = function(id) return id == "-500" end')
     game.run("a = piece(-500, 3) b = piece(-501, 3) pickUp(a, 0) pickUp(b, 0) tick()")
     gone = [l for l in game.eval("sent").values() if l.startswith("gone|")]
-    assert gone == ["gone|-501"]
+    assert gone == ["gone|-501|BP_DynamicMeshActor_C|"]
 
 
 def test_a_crossing_gone_from_a_higher_slot_keeps_the_item(game):
@@ -214,7 +214,7 @@ def test_the_end_of_a_creature_another_game_runs_is_not_sent_as_gone(game):
     game.run('require("log").debugOn = true')
     game.run('package.loaded.npc = { endNotTold = function(a) if a.id == -500 then return "hidden here" end end }')
     game.run("a = piece(-500, 0) b = piece(-501, 0) pickUp(a, 0) pickUp(b, 0) tick()")
-    assert _gone(game) == ["gone|-501"]
+    assert _gone(game) == ["gone|-501|BP_DynamicMeshActor_C|"]
     game.run('package.loaded.npc = nil')
 
 
@@ -222,5 +222,5 @@ def test_a_creature_this_game_runs_and_a_failing_question_are_sent(game):
     game.run(SETUP)
     game.run('package.loaded.npc = { endNotTold = function(a) if a.id == -500 then error("gone") end return nil end }')
     game.run("a = piece(-500, 0) b = piece(-501, 0) pickUp(a, 0) pickUp(b, 0) tick()")
-    assert sorted(_gone(game)) == ["gone|-500", "gone|-501"]
+    assert sorted(_gone(game)) == ["gone|-500|BP_DynamicMeshActor_C|", "gone|-501|BP_DynamicMeshActor_C|"]
     game.run('package.loaded.npc = nil')

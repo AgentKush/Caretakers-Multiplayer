@@ -6,6 +6,33 @@ Network protocol 0.5.10-mp8: all players need this build.
 
 ### Fixed
 
+#### Saves
+
+- A guest's copy of the host's world was written over even after that player had hosted it and played on. It is left as it is now, and the host's world goes into `<host>-<world> (2)` (upstream 0.2.93).
+- The host's world is saved before it is left for another one or through the game's Exit question; when that fails, the player is asked (upstream 0.2.92).
+- Loading a slot asks which one to load when the world has a newer autosave (upstream 0.2.92).
+- What others took far from the host came back when the host went on from an autosave or saved into another slot: the list is kept with the world as it was saved.
+
+#### Things
+
+- A removal took another thing that had the same number in this game (upstream 0.2.60).
+- The boat's crates and furniture were told as gone when its level loaded again (upstream 0.2.55).
+- Loose loot another player took while it was not loaded here stayed: it goes once its place loads (upstream 0.2.65).
+- Loot loading in around a player was taken for that player's drops, and every other game made a second one.
+- A crate that falls through the deck is put back on it (upstream 0.2.82).
+- A vehicle's end is told only by the game that runs it, or where it was taken apart (upstream 0.2.65, 0.3.00-n1).
+- Charge and wear written to an item in a box were not found by the game (upstream 0.3.00-n2).
+
+#### Crashes and the rest
+
+- What guests sent after the host had left its world could crash the host's game (upstream 0.2.93).
+- The boat went to the world's origin for the others for a moment when the host came back from far away (upstream 0.2.55).
+- The DLL stays loaded when the mod is reloaded in UE4SS (upstream 0.2.88).
+- Changing between host and guest in one game run asks for a restart (upstream 0.2.68; a precaution, the crash was not measured in this version).
+- The anchors fell again while another player sailed the boat and its own player was ashore.
+- Guests stayed behind when the host loaded a world soon after making a new one (upstream 0.2.89).
+- The AppImage brings the X11 helper libraries minimal systems lack.
+
 #### Creatures
 
 - A guest saw and fought a shark the host did not have: a creature of the guest's own game was taken for one already hidden and stayed visible there. Cause likely, not proven (report 20261220-225754).

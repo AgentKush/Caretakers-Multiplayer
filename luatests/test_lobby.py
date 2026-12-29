@@ -79,6 +79,20 @@ def _sent(game, kind):
     return [l for l in game.out_lines() if l.split("|")[0 if not l.startswith("@") else 1] == kind]
 
 
+def forget_role(game):
+    """As if this game run had not been in a world yet: what follows is about the order in
+    which a session ends and the next begins, not about the restart asked for in between
+    (test_lobby_role_switch.py)."""
+    game.run('''
+        local f = require("lobby").mustRestartFor
+        for i = 1, 20 do
+            local n = debug.getupvalue(f, i)
+            if n == "ranAs" then debug.setupvalue(f, i, nil) return end
+            if not n then error("ranAs not found") end
+        end
+    ''')
+
+
 def _host_in_world(game):
     lobby, net = _lobby(game)
     lobby.host("Huset", "online")
@@ -470,6 +484,7 @@ def test_leaving_clears_slot_and_players(game):
     assert "left:2" in _events(game)
     assert _sent(game, "hostbye")
     # Joining someone else afterwards writes the hello (the slot is not 1 any more).
+    forget_role(game)
     lobby.join("76561190000000002")
     game.run("pump()")
     assert _sent(game, "hello")
@@ -842,7 +857,7 @@ def test_copy_name_key_matches_the_name_file_written_as_guest_of_the_first_host(
     # As a guest of "Al ice" in "W 1": the name file key, and the copy's name
     # from the host's hsaved (what B saved as its copy and hosts later).
     _guest_of(game, lobby, "Al ice", "W 1")
-    game.write_in("1>hsaved|3|Al ice|W 1\n")
+    game.write_in("1>hsaved|3|Al ice|W 1\nsave|0|listdone\n")
     game.run("pump()")
     first, copy = lobby.guestNameKey(), lobby.hostCopy()
     assert first == "name_Al_ice_W_1" and copy == "Al_ice-W 1"
@@ -978,7 +993,7 @@ def test_direct_join_from_a_guest_on_the_title_forgets_the_old_hosts_world(game)
     # (b1) lobby.join straight from a session whose hostWorld and hostCopy
     # are still set: nothing of the old host may carry over.
     lobby, net = _guest_in_world(game)
-    game.write_in("1>worldname|2|W\n1>hsaved|3|Vard|W\n")
+    game.write_in("1>worldname|2|W\n1>hsaved|3|Vard|W\nsave|0|listdone\n")
     game.run("pump()")
     assert lobby.guestKey() == "76561190000000001_W" and lobby.hostCopy() == "Vard-W"
     game.run('LEVEL = "Empty"')
@@ -1014,7 +1029,7 @@ def test_guest_saves_into_the_copy_the_hosts_hsaved_names(game):
     game.write_in("3>hsaved|5|Cia|Fel\n")
     game.run("pump()")
     assert lobby.hostCopy() is None
-    game.write_in("1>hsaved|3|Vard|W 1\n")
+    game.write_in("1>hsaved|3|Vard|W 1\nsave|0|listdone\n")
     game.run("pump()")
     assert lobby.hostCopy() == "Vard-W 1"
     n = len(table(game.eval("SAVES")))

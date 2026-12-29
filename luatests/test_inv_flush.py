@@ -101,7 +101,7 @@ function PC:K2_GetComponentsByClass() return {} end
 ROLE, KEY, NAMEKEY, ORIGIN, COPYKEYS = "guest", "k1", "n1", nil, nil
 lobby = { role = function() return ROLE end, guestKey = function() return KEY end,
     guestNameKey = function() return NAMEKEY end, home = function() return "W" end,
-    ownOrigin = function() return ORIGIN end, copyNameKeys = function() return COPYKEYS end }
+    ownOrigin = function() return ORIGIN end, unnumbered = function(n) return n:match("^(.+) %(%d+%)$") end, copyNameKeys = function() return COPYKEYS end }
 props = { muteGone = function() end }
 inv = require("inv")
 inv.init(function(fmt, ...) logs[#logs + 1] = string.format(fmt, ...) end, function() return PC end, lobby, "main", props)
@@ -189,6 +189,21 @@ def test_the_host_is_a_no_op(game):
     game.run('ROLE = "host" put(PACK, 0, IRON, 1) tick(30) ok = inv.flush("test")')
     assert game.eval('ok') is False
     assert game.eval('readf("guest_inventory_k1.txt")') is None and game.eval('readf("host_inventory_W.txt")') is None
+
+
+def test_the_former_hosts_own_things_in_a_numbered_copy(game):
+    """The other player keeps "<host>-W (2)" when the first was played on (lobby.lua, CP)."""
+    game.run(INV)
+    game.run('ORIGIN = "Min (2)" writef("host_inventory_Min.txt", %r) tick(2)' % IRON40)
+    assert game.eval('table.concat(logs, "|"):find("own things from .-host_inventory_Min%.txt") ~= nil') is True
+    assert game.eval('PACK.slots[0] ~= nil') is True
+
+
+def test_a_world_really_called_so_comes_first(game):
+    game.run(INV)
+    game.run('ORIGIN = "Min (2)" writef("host_inventory_Min.txt", %r) writef("host_inventory_Min (2).txt", %r) tick(2)'
+             % (IRON40, IRON40.replace("Iron", "Cloth")))
+    assert game.eval('table.concat(logs, "|"):find("host_inventory_Min_2_", 1, true) or table.concat(logs, "|"):find("host_inventory_Min (2)", 1, true)')
 
 
 # Callers: each writes before the game goes to the title ---------------------

@@ -1266,6 +1266,9 @@ function M.tick(now)
         -- its own host file for that world (user 2026-12-05, swapping host).
         local origin = lobby.ownOrigin()
         local own = origin and invPath("host_inventory_", origin)
+        -- "<world> (2)": a second copy the other player kept of it (lobby.lua, CP).
+        local plain = origin and not hasLines(own) and lobby.unnumbered(origin)
+        if plain then own = invPath("host_inventory_", plain) end
         if origin and not hasLines(path) then
             if hasLines(own) then
                 log("inventory: the former host's own things from %s", own)

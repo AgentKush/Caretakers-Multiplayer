@@ -151,7 +151,7 @@ def test_a_mark_is_good_for_a_removal_a_moment_later(game):
     _game(game)
     game.run('a, pc = iron(-9223372031000002000, 50) argQueue[1] = { argFns[1][2], a:GetAddress(), SCATTER } tick()')
     game.run('clock = clock + 1 removeHeap(29, nil, 700) ends(pc, 0)')
-    assert table(game.eval('tick()')) == ["gone|-9223372031000002000"]
+    assert table(game.eval('tick()')) == ["gone|-9223372031000002000|BP_DynamicMeshActor_C|/Game/Items/DA_Iron.DA_Iron"]
 
 
 def test_a_destroyed_told_without_a_thing_speaks_for_nothing(game):
