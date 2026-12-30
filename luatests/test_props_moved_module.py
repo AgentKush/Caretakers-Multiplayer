@@ -289,3 +289,63 @@ def test_another_games_word_about_the_box_ends_what_this_game_told(game):
     game.run('FindObjects = function(_, cls) return cls == "VoyagePersistentActorComponent" and { a.pc } or {} end props.indexStep()')
     game.run('pcall(props.handle, { "weld", "1", "7", "900", "VehicleMesh", "300", "60", "70", "0", "0", "0", from = 2 })')
     assert game.eval('props.toldThere("7", root)') is False
+
+
+PARTS = '''
+withParts = {}
+package.loaded.build = { boatAbove = function(a) return not LAND and a.RootComponent.parent == hull and boatActor or nil end, fastenParts = function(a)
+    withParts[#withParts + 1] = a:GetFName():ToString() .. (a.RootComponent.parent == hull and " on the hull" or " loose")
+    if THROWS then error("no parts") end
+end }
+local chip0 = chip
+function chip(id)
+    local a, tags = chip0(id), {}
+    a.Tags = { ForEach = function(_, fn) for i, t in ipairs(tags) do fn(i, { get = function() return { ToString = function() return t end } end }) end end }
+    setmetatable(a.Tags, { __len = function() return #tags end, __newindex = function(_, i, v) tags[i] = tostring(v) end })
+    a.SetActorHiddenInGame, a.SetActorEnableCollision = function() end, function() end
+    a.RootComponent.IsSimulatingPhysics = function() return false end
+    return a
+end
+boatActor.K2_GetComponentsByClass = function() return { hull } end
+hull.GetAttachParent = function() end
+local boatPc = boatActor:GetComponentByClass()
+boatPc.GetAddress = function() return 72 end
+boatActor.GetComponentByClass = function(_, c) return (not c or c.path:find("Persistent", 1, true)) and boatPc or nil end
+hull.IsSimulatingPhysics = function() return true end
+'''
+
+
+def test_a_machine_put_back_takes_its_other_parts_with_it(game):
+    """weldInto takes the root alone: a machine's other solid parts shoved the
+    hull and threw the ship into the sky (2026-12-30)."""
+    game.run(SETUP + PARTS)
+    game.run("a = chip(7) comesOff(a) clock = clock + 2 props.movedTick(nil)")
+    assert list(game.eval("withParts").values()) == ["Oxy7 on the hull"]
+    # Not to be read: said, and the module is put back all the same.
+    game.run("THROWS = true b = chip(8) comesOff(b) clock = clock + 2 props.movedTick(nil)")
+    assert game.eval("b.RootComponent.parent == hull") is True and game.eval('logged("not fastened")') is True
+
+
+def test_so_does_one_another_game_tells_the_place_of(game):
+    game.run(SETUP + LOST + PARTS)
+    game.run('''a, c = chip(7), chip(8) c.builtIn = false
+        FindObjects = function(_, cls) return cls == 'VoyagePersistentActorComponent' and { a.pc, c.pc, boatActor:GetComponentByClass() } or {} end
+        props.indexStep()''')
+    for i in (7, 8):                                            # 8: a piece one can carry, as before
+        game.run(f'ok, err = pcall(props.handle, {{ "weld", "1", "{i}", "900", "VehicleMesh", "1", "2", "3", "0", "0", "0", from = 2 }})')
+        assert game.eval("ok") is True, game.eval("tostring(err)")
+    assert game.eval("a.RootComponent.parent == hull and c.RootComponent.parent == hull") is True
+    assert list(game.eval("withParts").values()) == ["Oxy7 on the hull"]
+
+
+def test_on_land_its_parts_keep_their_collision(game):
+    """A built-in module can be told to hang on a piece on land: no hull is there to
+    shove, and parts that could not be joined would let everything through."""
+    game.run(SETUP + LOST + PARTS)
+    game.run('''LAND = true a = chip(7)
+        FindObjects = function(_, cls) return cls == 'VoyagePersistentActorComponent' and { a.pc, boatActor:GetComponentByClass() } or {} end
+        props.indexStep()''')
+    game.run('ok, err = pcall(props.handle, { "weld", "1", "7", "900", "VehicleMesh", "1", "2", "3", "0", "0", "0", from = 2 })')
+    assert game.eval("ok") is True, game.eval("tostring(err)")
+    assert game.eval("a.RootComponent.parent == hull") is True       # fastened all the same
+    assert list(game.eval("withParts").values()) == []

@@ -2436,12 +2436,23 @@ function IX.placeOn(a, part)
     local l, r = rel.Translation, kml:Quat_Rotator(rel.Rotation)
     return { X = l.X, Y = l.Y, Z = l.Z, Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
 end
+-- weldInto takes the root alone: a machine's other parts with it (build.fastenParts).
+-- On a boat only: on land there is no hull to shove, and a part keeps its collision.
+function IX.partsToo(a)
+    if not IX.fixedPiece(a) then return end
+    local ok, err = pcall(function()
+        local build = require("build")
+        if build.boatAbove(a) then build.fastenParts(a) end
+    end)
+    if not ok then log.error("parts of %s not fastened: %s", a:GetFName():ToString(), tostring(err)) end
+end
 function IX.putBack(a, root, part, was)
     local kml = IX.kml()
     pcall(M.still.off, root)
     root:K2_SetWorldLocationAndRotation(kml:TransformLocation(part:K2_GetComponentToWorld(), { X = was.X, Y = was.Y, Z = was.Z }),
         kml:ComposeRotators(Rot(was.Pitch, was.Yaw, was.Roll), part:K2_GetComponentRotation()), false, {}, true)
     local attached, welded = weldInto(root, part)
+    IX.partsToo(a)
     log("built-in module %s came off the boat with nobody taking it down: put back (attached %s, welded %s)",
         a:GetFName():ToString(), tostring(attached), tostring(welded))
 end
@@ -4707,6 +4718,7 @@ local function handleWeld(msg)
         kml:ComposeRotators(rot, parent:K2_GetComponentRotation()), false, {}, true)
     boxQuiet[root:GetAddress()] = now() + 2
     local attached, welded = weldInto(root, parent)
+    IX.partsToo(root:GetOwner())
     if log.debugOn then log.debug("welding %s on %s/%s: attached %s, welded %s, %s", id, powner:GetFullName(), compName, tostring(attached), tostring(welded), physState(root)) end
     revealOutput(owner, "welded at the other player")
 end

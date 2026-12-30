@@ -561,7 +561,7 @@ end
 -- bow by the other player spun the boat round its bow (2026-11-24). Where the
 -- other game runs the physics weldOnBoat fastens query only, and so do the
 -- module's other parts, so it cannot push when the physics moves here later.
-local function boatAbove(a)
+function M.boatAbove(a)
     local boat = require("boat")
     local p = a:GetAttachParentActor()
     for _ = 1, 5 do
@@ -597,27 +597,86 @@ function M.falls(a)
     return ok and yes == true
 end
 
+-- The solid parts of a machine besides its root, joined to the hull with it.
+-- The game's own machines have nearly every such part in the hull's body (the part
+-- is marked for it, bAutoWeld), but WeldPrimitive takes the root alone: the others
+-- stayed solid bodies of their own that touched the hull and shoved it. A
+-- refinery and a food processor guests built threw the ship into the sky, 90 m
+-- up (2026-12-30). A part is joined to the piece it hangs on, so that one moves
+-- on with it as before; what cannot be joined is query only and pushes nothing.
+-- Returns how many were joined and how many are query only.
+local SOLID = 2             -- ECollisionEnabled: 2 physics only, 3 query and physics
+function M.joinParts(a)
+    local lib = StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary")
+    local rootAddr = a.RootComponent:GetAddress()
+    local open, inHull = {}, { [rootAddr] = true }
+    for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+        pcall(function()
+            local okG, c = pcall(function() return e:get() end)
+            c = (okG and c) or e
+            local addr = c:GetAddress()
+            if addr == rootAddr then return end
+            if lib:IsPrimitiveWelded(c) then inHull[addr] = true
+            elseif c:GetCollisionEnabled() >= SOLID then open[#open + 1] = c end
+        end)
+    end
+    local joined, left = 0, {}
+    -- Again until nothing more joins: a part's own piece may come after it in the list.
+    local more = true
+    while more and #open > 0 do
+        more, left = false, {}
+        for _, c in ipairs(open) do
+            local ok, on = pcall(function()
+                local p = c:GetAttachParent()
+                if not (c.BodyInstance.bAutoWeld and p and p:IsValid() and inHull[p:GetAddress()]) then return false end
+                lib:WeldPrimitive(p, c)
+                return lib:IsPrimitiveWelded(c)
+            end)
+            if ok and on == true then
+                inHull[c:GetAddress()] = true
+                joined, more = joined + 1, true
+            else left[#left + 1] = c end
+        end
+        open = left
+    end
+    for _, c in ipairs(open) do
+        pcall(function() c:SetCollisionEnabled(1) end)
+    end
+    return joined, #open
+end
+
+-- After a machine's root was fastened to a boat, here or by props (a weld from
+-- another game, a module put back): its other parts with it.
+function M.fastenParts(a)
+    local root = a.RootComponent
+    if StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary"):IsPrimitiveWelded(root) then
+        local ok, joined, loose = pcall(M.joinParts, a)
+        if not ok then log.error("build: parts of %s not joined: %s", pathOf(a), tostring(joined))
+        elseif joined + loose > 0 then log.debug("build: parts of %s: %d joined to the hull, %d query only", pathOf(a), joined, loose) end
+        return
+    end
+    -- A player box's root is marked as one, so the catch looks at it
+    -- before the next box list has it.
+    local okB, isBox = pcall(props.isPlayerBox, a)
+    local rootAddr = okB and isBox and root:GetAddress()
+    for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+        local okG, c = pcall(function() return e:get() end)
+        c = (okG and c) or e
+        pcall(function() c:SetCollisionEnabled(1) end)
+        -- Watched by props' F-move catch at once (P20), not only after
+        -- its next box list.
+        pcall(function() props.watchQueryOnly(c, rootAddr and c:GetAddress() == rootAddr) end)
+    end
+end
+
 local function fastenOnBoat(a)
     if M.isVehicle(a) then return false end
     local root = a.RootComponent
     local l = root:K2_GetComponentLocation()
-    local b = boatAbove(a)
+    local b = M.boatAbove(a)
     if not (b or props.onBoat(l)) then return false end
     props.weldOnBoat(root, l, b)
-    if not StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary"):IsPrimitiveWelded(root) then
-        -- A player box's root is marked as one, so the catch looks at it
-        -- before the next box list has it.
-        local okB, isBox = pcall(props.isPlayerBox, a)
-        local rootAddr = okB and isBox and root:GetAddress()
-        for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
-            local okG, c = pcall(function() return e:get() end)
-            c = (okG and c) or e
-            pcall(function() c:SetCollisionEnabled(1) end)
-            -- Watched by props' F-move catch at once (P20), not only after
-            -- its next box list.
-            pcall(function() props.watchQueryOnly(c, rootAddr and c:GetAddress() == rootAddr) end)
-        end
-    end
+    M.fastenParts(a)
     return true
 end
 

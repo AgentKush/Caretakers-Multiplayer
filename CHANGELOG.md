@@ -21,6 +21,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 - Loose loot another player took while it was not loaded here stayed: it goes once its place loads (upstream 0.2.65).
 - Loot loading in around a player was taken for that player's drops, and every other game made a second one.
 - A crate that falls through the deck is put back on it (upstream 0.2.82).
+- A machine another player built on the boat could throw it into the air: only its main part was joined to the hull, its other solid parts shoved it. They are joined as well now, and a part that cannot be joined no longer pushes.
 - A vehicle's end is told only by the game that runs it, or where it was taken apart (upstream 0.2.65, 0.3.00-n1).
 - Charge and wear written to an item in a box were not found by the game (upstream 0.3.00-n2).
 
