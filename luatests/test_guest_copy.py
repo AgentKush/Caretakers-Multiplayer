@@ -194,3 +194,80 @@ def test_other_letters_and_a_lone_high_number(game, there, name):
     game.run("pump()")
     _list(game, *there)
     assert lobby.hostCopy() == name
+
+
+FROM = 'require("store").getIn("copiedFrom", require("store").getIn("worldIds", "%s"))'
+
+
+def _join(game, lobby, host, world, wid, origin=""):
+    lobby.join("76561190000000009")
+    game.write_in("steam|0|slot|3|8\n1>welcome|1|x||%s|3|8|@WIRE@\n1>worldname|2|%s||%s|%s\n" % (host, world, wid, origin))
+    game.run("pump()")
+
+
+def test_a_third_player_finds_its_things_after_a_host_swap(game):
+    """Vard hosts, Bo keeps a copy and hosts it: Cia's things are under Vard's world's id."""
+    lobby, net = _lobby(game)
+    lobby.setPlayerName("Cia")
+    _join(game, lobby, "Vard", "W", "w2026")
+    first = lobby.guestNameKey()
+    lobby.cancelJoin()
+    _join(game, lobby, "Bo", "Vard-W", "w2027", first)          # what Bo's game sends, below
+    assert table(lobby.copyNameKeys()) == [first] == ["name_Vard_w2026"]
+    lobby.cancelJoin()
+    _join(game, lobby, "Bo", "Vard-W", "w2027")                 # an older copy: by its name
+    assert table(lobby.copyNameKeys()) == ["name_Vard_W"]
+
+
+def test_a_copy_knows_the_world_it_came_from(game):
+    lobby, net = _guest_in_world(game)
+    key = "name_%s_w1" % lobby.peerName
+    _saved(game, wid="w1")
+    assert game.eval(FROM % "Vard-W") == key
+    first = game.eval('require("store").getIn("worldIds", "Vard-W")')
+    lobby.renameWorld("Vard-W", "Mine")
+    assert game.eval(FROM % "Mine") == key
+    lobby.deleteWorld("Vard-W")                                  # the renamed one still has it
+    assert game.eval(FROM % "Mine") == key
+    lobby.deleteWorld("Mine")
+    assert game.eval('require("store").getIn("copiedFrom", "%s")' % first) is None
+
+
+def test_a_copy_of_a_copy_keeps_both(game):
+    lobby, net = _guest_in_world(game)
+    game.write_in("1>worldname|2|Al-W||w5|name_Al_w4\n1>hsaved|3|Vard|Al-W\n")
+    game.run("pump()")
+    _list(game)
+    game.run("later(61) pump()")
+    assert game.eval(FROM % "Vard-Al-W") == "name_%s_w5/name_Al_w4" % lobby.peerName
+
+
+def test_the_host_tells_where_its_copy_came_from(game):
+    lobby, net = _host_in_world(game)
+    game.run('S = require("store") S.setIn("copiedFrom", require("lobby").worldId(), "name_Vard_w1")')
+    game.write_in("steam|0|peer|2|a\n2>hello|1|x||Anna|@WIRE@\n")
+    game.run("pump() later(2) pump() later(2) pump() later(2) pump()")
+    told = [l.split("|") for l in game.out_lines() if l.startswith("@2|worldname|")]
+    assert told and told[-1][-1] == "name_Vard_w1"
+    assert lobby.saveNow("Slot4")                                # into another slot: the same world
+    told = [l.split("|") for l in game.out_lines() if l.startswith("worldname|")]
+    assert told[-1][2] == "Slot4" and told[-1][-1] == "name_Vard_w1"
+
+
+@pytest.mark.parametrize("bad", ["../../x", "name_../../x", "name_a\\..\\b:c", "name_" + "a" * 300, "x"])
+def test_a_key_from_another_game_is_no_path(game, bad):
+    lobby, net = _lobby(game)
+    _join(game, lobby, "Bo", "Huset", "w9", bad)
+    for k in table(lobby.copyNameKeys() or game.eval("{}")):
+        assert k.startswith("name_") and not set(k) & set("./\\:")
+
+
+def test_old_entries_do_not_pile_up(game):
+    """At most four worlds back, and none for a copy that was written anew."""
+    lobby, net = _guest_in_world(game)
+    game.write_in("1>worldname|2|W||w1|%s\n1>hsaved|3|Vard|W\n" % "/".join("name_A%d_w" % n for n in range(9)))
+    game.run("pump()")
+    _list(game)
+    game.run('S = require("store") S.setIn("worldIds", "Vard-W", "old") S.setIn("copiedFrom", "old", "name_X_x") later(61) pump()')
+    assert game.eval(FROM % "Vard-W") == "name_%s_w1/name_A0_w/name_A1_w/name_A2_w" % lobby.peerName
+    assert game.eval('S.getIn("copiedFrom", "old")') is None

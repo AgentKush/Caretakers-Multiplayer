@@ -11,6 +11,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A guest's copy of the host's world was written over even after that player had hosted it and played on. It is left as it is now, and the host's world goes into `<host>-<world> (2)` (upstream 0.2.93).
 - The host's world is saved before it is left for another one or through the game's Exit question; when that fails, the player is asked (upstream 0.2.92).
 - Loading a slot asks which one to load when the world has a newer autosave (upstream 0.2.92).
+- After the host changed, a third player did not find their items and own skills in another guest's copy of the world. A copy now remembers the world it came from; one written before this build does so once it is written again. With separate skills, a guest's own are also found when the same host is joined another way (LAN instead of Steam).
 - What others took far from the host came back when the host went on from an autosave or saved into another slot: the list is kept with the world as it was saved.
 
 #### Things

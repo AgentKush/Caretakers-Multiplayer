@@ -736,14 +736,35 @@ local function readOwn(key)
     return fromEntry(store.getIn("guestProgression", key))
 end
 
+-- Under the host's name as well: the first key is of the way in, and once another
+-- player hosts a copy of the world it is found by that one (lobby.copyNameKeys).
 local function writeOwn(key, text)
+    local named = lobby.guestNameKey and lobby.guestNameKey()
+    if named and named ~= key then store.setIn("guestProgression", named, toEntry(parseOwn(text))) end
     return store.setIn("guestProgression", key, toEntry(parseOwn(text)))
+end
+
+-- Nothing kept for this way in: the same world by the host's name, or the one it was
+-- copied from.
+local function findOwn(key)
+    local own, found = readOwn(key)
+    if found then return own, found end
+    local others = { lobby.guestNameKey and lobby.guestNameKey() or nil }
+    for _, k in ipairs(lobby.copyNameKeys and lobby.copyNameKeys() or {}) do others[#others + 1] = k end
+    for _, k in ipairs(others) do
+        local e = store.getIn("guestProgression", k)
+        if type(e) == "table" then
+            log("progression: nothing kept for %s, taking %s", key, k)
+            return fromEntry(e)
+        end
+    end
+    return own, found
 end
 
 -- The world came with the host's skills: they make way for the guest's own.
 -- The points follow by themselves.
 local function restoreOwn(pc, ps, path)
-    local own, found = readOwn(path)
+    local own, found = findOwn(path)
     local gp = ps.PlayerGameProgress
     local start = {}
     for _, s in ipairs(assets("VoyageSkill")) do

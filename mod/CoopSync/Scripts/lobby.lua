@@ -216,6 +216,9 @@ local hostWorld              -- the host's world name, sent before the world fil
 -- The host's world by what it is, not by its slot (worldIds below): the guest's
 -- own things are kept under it. nil from a host that sends none.
 local hostWorldId
+-- Where the host's world was copied from, by the name-file keys its guests had there
+-- (originKeys), "" or nil when it is no copy or an older version made it.
+local hostOrigin
 -- The host's worlds counted: up by one each time the host leaves the map. It
 -- rides on the worldname sent with the world file (hostSend), and a guest
 -- takes it over with the file (nextGen until then). prog.lua binds every
@@ -410,6 +413,37 @@ local function worldIdOf(name)
 end
 function M.worldId() return worldIdOf(home) end
 
+-- A guest's copy is hosted later under an id of its own, and a third player's things are in
+-- the file of the world it came from: under that world's id, which the copy's name does not
+-- tell. Section copiedFrom in state.json: the copy's id -> the keys (M.guestNameKey) of the
+-- world it is a copy of, and of the one that was copied from, "/" between them.
+local ORIGINS = 4
+local function originKeys(s)
+    local out = {}
+    for k in (s or ""):gmatch("[^/]+") do
+        -- From another game, and part of a file's name here.
+        if #out < ORIGINS and #k <= 200 and k:sub(1, 5) == "name_" then out[#out + 1] = namePart(k) end
+    end
+    return out
+end
+-- The world in slot `name` is written over or deleted: its entry goes, unless the same
+-- world is in another slot as well.
+local function dropOrigin(name)
+    local id = store.getIn("worldIds", name)
+    if not id or not store.getIn("copiedFrom", id) then return end
+    for slot, other in pairs(store.get("worldIds")) do
+        if other == id and slot ~= name then return end
+    end
+    store.setIn("copiedFrom", id, nil)
+end
+-- The last fields of "worldname": the id, and the keys when it is a copy.
+local function idAndOrigin()
+    local id = M.worldId() or ""
+    local from = store.getIn("copiedFrom", id)
+    if from then return id, from end
+    return id
+end
+
 -- A new world's id: never a slot name, so no guest file of an earlier world
 -- in the same slot is taken for it.
 local function freshWorldId()
@@ -463,7 +497,10 @@ function CP.saved()
     -- What was kept under the name is of the world that was there: hosted without a save, or
     -- deleted. And a name renamed away took its id along (M.renameWorld).
     newInSlot(hostCopy)
-    store.setIn("worldIds", hostCopy, freshWorldId())
+    dropOrigin(hostCopy)
+    local id, from = freshWorldId(), originKeys((M.guestNameKey() or "") .. "/" .. (hostOrigin or ""))
+    store.setIn("worldIds", hostCopy, id)
+    if from[1] then store.setIn("copiedFrom", id, table.concat(from, "/")) end
 end
 function CP.forget() CP.ask, CP.base, CP.id, hostCopy = nil, nil, nil, nil end
 -- Written by this player as the host (an autosave of it too): theirs from now on.
@@ -728,6 +765,7 @@ end
 function M.deleteWorld(name)
     -- A slot emptied: a world made in it later gets an id of its own.
     if name and not M.isAuto(name) then
+        dropOrigin(name)
         store.setIn("worldIds", name, nil)
         store.setIn("copies", name, nil)
     end
@@ -754,6 +792,10 @@ function M.unnumbered(name) return name and name:match("^(.+) %(%d+%)$") end
 -- ownOrigin's. nil when there is none.
 function M.copyNameKeys()
     if role ~= "guest" or not hostWorld then return nil end
+    -- Told by the host: exact, so the name is not guessed from. A file by the slot's name
+    -- may be of an earlier world there.
+    local told = originKeys(hostOrigin)
+    if told[1] then return told end
     local keys, own = {}, copyPrefix(M.playerName)
     local i = hostWorld:find("-", 2, true)
     while i and i < #hostWorld do
@@ -1010,7 +1052,7 @@ function M.saveNow(name)
     setWorld(name)
     -- The new slot name goes to the guests (their copies of a world are named
     -- after it); the id is the same, so their files stay the same.
-    if was and home ~= was then pcall(net.send, "worldname", home, "", M.worldId() or "") end
+    if was and home ~= was then pcall(net.send, "worldname", home, "", idAndOrigin()) end
     -- The guest's copy follows the host's own saves too.
     hostSaved = false
     net.send("hsaved", M.playerName or "", home or "")
@@ -1259,7 +1301,7 @@ local function hostSend()
     local n = 0
     for id in pairs(job.targets) do
         if M.players[id] then
-            net.sendTo(id, "worldname", home, worldGen, M.worldId() or "")
+            net.sendTo(id, "worldname", home, worldGen, idAndOrigin())
             net.sendTo(id, "sendfile", path, CLIENT .. ".sav")
             sending[id] = job.name
             n = n + 1
@@ -1342,7 +1384,7 @@ leave = function()
     end
     role, world, home, hostWorld, joinPeer, M.peerName, M.hostMode = nil, nil, nil, nil, nil, nil, nil
     CP.forget()
-    hostWorldId = nil
+    hostWorldId, hostOrigin = nil, nil
     firstSave, saveWatch, M.saveResult, nextGen = false, nil, nil, nil
     queuedSave = nil
     wasInMp, onTitleSince, sentName = false, nil, nil
@@ -1877,6 +1919,7 @@ function M.handle(msg)
         if fromHost then
             hostWorld = msg[3]
             hostWorldId = (msg[5] or "") ~= "" and msg[5] or nil
+            hostOrigin = msg[6]
             -- Only the one sent with the file has a number (not a rename).
             if tonumber(msg[4]) then
                 nextGen = tonumber(msg[4])

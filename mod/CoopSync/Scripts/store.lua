@@ -22,6 +22,7 @@
 --   npcDead          world -> save id -> time: creatures killed in a far zone (npc.lua)
 --   worldIds         the host's: slot name -> the world's id, the guests' key (lobby.lua)
 --   copies           a guest's: its copy of a host's world -> that world's id (lobby.lua)
+--   copiedFrom       a copy's world id -> its guests' keys in the world it came from (lobby.lua)
 --   slotSince        the host's: slot name -> when another world was put into it (lobby.lua)
 --   puppets          the other players' puppets, for a hot reload (peers.lua)
 --   uplinks          world -> uplink tower -> 2 charged, 3 activated by some player (uplink.lua)
