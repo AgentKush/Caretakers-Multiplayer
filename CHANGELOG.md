@@ -28,6 +28,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 
 - What guests sent after the host had left its world could crash the host's game (upstream 0.2.93).
 - The boat went to the world's origin for the others for a moment when the host came back from far away (upstream 0.2.55).
+- Players pushed each other aside: they pass through each other now. Creatures are still blocked by every player.
 - The DLL stays loaded when the mod is reloaded in UE4SS (upstream 0.2.88).
 - Changing between host and guest in one game run asks for a restart (upstream 0.2.68; a precaution, the crash was not measured in this version).
 - The anchors fell again while another player sailed the boat and its own player was ashore.

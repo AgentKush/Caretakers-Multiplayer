@@ -587,10 +587,10 @@ function PP.turnTags()
     end
 end
 
--- Players must not walk or spawn into each other (tested 2026-11-17): a
+-- Creatures must not walk through another player (tested 2026-11-17): a
 -- player-sized capsule on the puppet, query only and answering nothing but
--- Pawn, so the local player's movement is blocked and pushed out while the
--- boat, crates and the E trace pass through it. The actor stands at its feet.
+-- Pawn, so the boat, crates and the E trace pass through it. The own player
+-- does too (PP.passOwn). The actor stands at its feet.
 local function addBlocker(actor)
     local cap = actor:AddComponentByClass(StaticFindObject("/Script/Engine.CapsuleComponent"), false,
         { Translation = { X = 0, Y = 0, Z = 90 }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = 1, Y = 1, Z = 1 } }, false)
@@ -724,8 +724,27 @@ local function adoptPuppet(p)
     return false
 end
 
+-- The own player's movement leaves the other players' bodies out. A puppet is
+-- placed where its player is and never gives way, so whoever stood in its path
+-- was pushed aside: with seven others on one boat all the time (user
+-- 2026-12-29). The capsule goes on blocking creatures, which is why its answer
+-- to Pawn stays. The game keeps the list on the own capsule, by actor: said
+-- again with the deck check (updatePuppet), for a new body on either side.
+-- False in a vehicle's seat, whose hull no puppet stops, or without a body.
+function PP.passOwn(p)
+    local ok, done = pcall(function()
+        local cap = localPC().Pawn.CapsuleComponent
+        if not (cap and cap:IsValid()) then return false end
+        cap:IgnoreActorWhenMoving(p.puppet, true)
+        return true
+    end)
+    return ok and done
+end
+M.passOwn = PP.passOwn
+
 -- The character's capsule answers only Pawn, as the mesh puppet's own capsule
--- did: the players block each other, the boat, crates and the E trace pass.
+-- did: creatures are blocked, the own player (PP.passOwn), the boat, crates
+-- and the E trace pass.
 -- Its movement component does not tick (the puppet is placed, the component
 -- only holds the velocity the anim blueprint reads).
 -- The game's character has a second capsule (CollisionCylinderPhysical): a
@@ -1150,6 +1169,7 @@ local function updatePuppet(p, ownLoc)
             root = p.puppet.RootComponent
             p.root = root
         end
+        PP.passOwn(p)
         local parent = root:GetAttachParent()
         local attachedTo = parent and parent:IsValid() and parent:GetOwner()
         if floor then
