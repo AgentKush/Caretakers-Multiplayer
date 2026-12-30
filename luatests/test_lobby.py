@@ -3,6 +3,8 @@
 The game is replaced by a few Lua stubs (UEHelpers, the save subsystem); the
 link to coopnet is the real net.lua, read back from out.log.
 """
+import pytest
+
 from conftest import table
 
 STUBS = r'''
@@ -493,7 +495,7 @@ def test_leaving_clears_slot_and_players(game):
 def test_import_singleplayer_save_into_an_empty_slot(game):
     # Empty slot -> "use a singleplayer save" (0.3.1): coopnet copies it under the slot's name.
     lobby, net = _lobby(game)
-    game.write_in("save|0|world|Slot1|1\n")
+    game.write_in("save|0|world|Slot1|1\nsave|0|listdone\n")
     game.run("pump()")
     imp = 'require("lobby").import(%s)'
     assert game.eval(imp % '5, "Slot2"')
@@ -1166,6 +1168,154 @@ def test_a_new_world_gets_an_id_of_its_own(game):
     lobby.deleteWorld("Slot3")
     game.run('require("lobby").host("Slot3", "online")')
     assert lobby.worldId() == "Slot3"                          # emptied: no id left behind
+
+
+def _autosave_there(game, name="Auto-Slot3-20261201-101010", time=1000, *more):
+    game.write_in("".join("save|0|world|%s|%d\n" % w for w in ((name, time),) + more) + "save|0|listdone\n")
+    game.run("pump()")
+
+
+def _hosting_id(game, name):
+    game.run('LEVEL = "Empty" require("lobby").host("%s", "online")' % name)
+    return game.eval('require("lobby").worldId()')
+
+
+OLD = "Auto-Slot3-20261201-101010"
+
+
+@pytest.mark.parametrize("change", [
+    'lobby.deleteWorld("Slot3") store.setIn("worldIds", "Slot3", "wNEW")',
+    'lobby.newWorld("Slot3", "online")',
+    'lobby.deleteWorld("Slot3") lobby.import(1, "Slot3")',
+    'lobby.deleteWorld("Slot3") lobby.renameWorld("Slot7", "Slot3")',
+])
+def test_an_autosave_keeps_the_id_of_the_world_it_was_made_in(game, change):
+    """It took the id of whatever was in its slot by then, and the guests were given, and
+    wrote over, their things of that other world."""
+    lobby, net = _lobby(game)
+    game.run('lobby, store = require("lobby"), require("store") store.setIn("worldIds", "Slot3", "wOLD")')
+    _autosave_there(game)
+    game.run(change)
+    assert game.eval('store.getIn("worldIds", "Slot3")') != "wOLD"
+    assert _hosting_id(game, OLD) == "wOLD"
+
+
+def test_an_autosave_of_an_earlier_world_than_the_slots_is_not_given_its_id(game):
+    lobby, net = _lobby(game)
+    game.run('store = require("store") store.setIn("worldIds", "Slot3", "wOLD") store.setIn("slotSince", "Slot3", 2000)')
+    _autosave_there(game, OLD, 1000, ("Auto-Slot3-20261202-101010", 3000))
+    lobby.deleteWorld("Slot3")
+    assert game.eval('store.getIn("worldIds", "%s")' % OLD) is None
+    assert game.eval('store.getIn("worldIds", "Auto-Slot3-20261202-101010")') == "wOLD"
+
+
+def test_saving_over_another_world_leaves_its_autosaves_their_id(game):
+    lobby, net = _host_in_world(game)
+    game.run('store = require("store") store.setIn("worldIds", "Slot3", "wOLD")')
+    _autosave_there(game)
+    assert lobby.saveNow("Slot3")
+    assert game.eval('store.getIn("worldIds", "Slot3")') == "Huset"
+    assert game.eval('store.getIn("worldIds", "%s")' % OLD) == "wOLD"
+
+
+def test_an_old_autosave_saved_back_into_its_slot_brings_its_id(game):
+    lobby, net = _lobby(game)
+    game.run('store = require("store") store.setIn("worldIds", "Slot3", "wNEW") store.setIn("worldIds", "%s", "wOLD")' % OLD)
+    lobby.host(OLD, "online")
+    game.write_in("save|0|guard|on\n")
+    game.run('pump() LEVEL = "VoyageWorld2" pump() later(11) pump()')
+    # Its autosave cleared away meanwhile: still the world that is played.
+    game.write_in("save|0|pruned|%s\n" % OLD)
+    game.run("pump()")
+    assert game.eval('store.getIn("worldIds", "%s")' % OLD) is None and lobby.worldId() == "wOLD"
+    assert lobby.home() == "Slot3" and lobby.saveNow("Slot3")
+    assert game.eval('store.getIn("worldIds", "Slot3")') == "wOLD" and lobby.worldId() == "wOLD"
+
+
+def test_a_new_autosave_has_its_worlds_id_written_down(game):
+    lobby, net = _host_with_guest(game)
+    made = game.eval("SAVES[#SAVES]").split("/")[1]
+    assert made.startswith("Auto-Huset-")
+    assert game.eval('require("store").getIn("worldIds", "%s")' % made) == "Huset"
+    # Put into a slot of its own: still that world.
+    game.run('lobby = require("lobby")')
+    lobby.renameWorld(made, "Slot5")
+    assert game.eval('require("store").getIn("worldIds", "Slot5")') == "Huset"
+
+
+def test_two_lists_asked_for_together_show_each_world_once(game):
+    """Deleting a world asks twice, once at the click and once at coopnet's answer."""
+    lobby, net = _lobby(game)
+    answer = "save|0|world|Slot1|1\nsave|0|world|Slot2|2\nsave|0|listdone\nsave|0|sp|0|5\nsave|0|spdone\n"
+    lobby.refresh()
+    lobby.refresh()
+    game.write_in(answer + answer)
+    game.run("pump()")
+    assert [w.name for w in table(lobby.worlds)] == ["Slot1", "Slot2"]
+    assert [s.index for s in table(lobby.spSlots)] == [0]
+
+
+def test_half_a_list_of_a_coopnet_that_died_is_not_added_to_the_next(game):
+    lobby, net = _lobby(game)
+    lobby.refresh()
+    game.write_in("save|0|world|Slot1|1\n")
+    game.run("pump() later(20)")
+    lobby.refresh()
+    game.write_in("save|0|world|Slot1|1\nsave|0|listdone\n")
+    game.run("pump()")
+    assert [w.name for w in table(lobby.worlds)] == ["Slot1"]
+
+
+def test_a_sign_of_life_read_while_it_is_written_is_not_a_dead_coopnet(game):
+    """coopnet empties the file before it writes the time: a second one was started."""
+    lobby, net = _lobby(game)
+    exe = game.root / "ue4ss/Mods/CoopSync/coopnet/coopnet.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"")
+    game.run("STARTED = 0 os.execute = function() STARTED = STARTED + 1 end later(0)")
+    beat = game.io / "coopnet.alive"
+    beat.write_text(str(game.eval("NOW")))
+    lobby.startCoopnet()
+    beat.write_text("")
+    lobby.startCoopnet()
+    assert game.eval("STARTED") == 0
+    # Empty from the first look: looked at again after a while, and then it is dead.
+    game.run("later(12)")
+    game.clock += 13
+    game.run("pump()")
+    assert game.eval("STARTED") == 1
+    # Gone (the game was closed): the time seen before says nothing any more.
+    beat.write_text(str(game.eval("NOW")))
+    lobby.startCoopnet()
+    beat.unlink()
+    lobby.startCoopnet()
+    assert game.eval("STARTED") == 2
+
+
+def test_an_empty_sign_of_life_at_the_first_look_starts_none(game):
+    lobby, net = _lobby(game)
+    exe = game.root / "ue4ss/Mods/CoopSync/coopnet/coopnet.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"")
+    game.run("STARTED = 0 os.execute = function() STARTED = STARTED + 1 end")
+    (game.io / "coopnet.alive").write_text("")
+    lobby.startCoopnet()
+    assert game.eval("STARTED") == 0
+
+
+def test_the_mod_list_told_names_only_mods_that_run(game):
+    """Mods switched off, UE4SS's own and leftovers without files were told as a difference."""
+    lobby, net = _lobby(game)
+    mods = game.root / "ue4ss/Mods"
+    for name in ("CoolMod", "OffMod", "Keybinds", "CoopSync"):
+        (mods / name / "Scripts").mkdir(parents=True, exist_ok=True)
+        (mods / name / "Scripts" / "main.lua").write_text("")
+    (mods / "DllMod" / "dlls").mkdir(parents=True)
+    (mods / "DllMod" / "dlls" / "main.dll").write_bytes(b"")
+    (mods / "mods.txt").write_text("CoolMod : 1\nOffMod : 0\nDllMod : 1\nGoneMod : 1\nCoopSync : 1\n; a comment\nKeybinds : 1\n")
+    lobby.join("76561190000000001")
+    game.run("pump()")
+    assert _sent(game, "hello")[0].split("|")[4] == "CoolMod:1,DllMod:1"
 
 
 def test_guest_keeps_its_key_when_the_host_saves_into_another_slot(game):

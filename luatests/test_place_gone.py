@@ -199,6 +199,27 @@ def test_a_joiner_is_told_what_the_host_still_waits_for(game, tmp_path):
     assert game.eval("n") == 3
 
 
+def test_a_joiner_is_told_of_a_repair_that_still_waits(game, tmp_path):
+    """The save it gets has the module broken; the others repaired theirs long ago."""
+    game.run(JOIN)
+    game.run("""
+        props.isHost = true
+        package.loaded.lobby = { world = function() return "w1" end }
+        package.loaded.store = { dir = function() return "%s/" end }
+        pending = require("pending") pending.reset() pending.isHost = true
+        pending.add("rep", "-78", "l90.00", true)
+        props.markOwn("-78")                                 -- its name in the other games is another
+        pending.add("rep", "-71", "40.00", true)             -- known by its name there only
+        props.noteSave(3)
+        pending.clear("rep", "-78")                          -- done here meanwhile: still broken in the joiner's save
+        props.handle({ "ready", "x", from = 3 })
+        for _ = 1, 5 do pcall(props.tick) end
+        told = {}
+        for _, e in ipairs(sentTo) do if e.kind == "rep" then told[#told + 1] = e.slot .. "|" .. table.concat(e.f, "|") end end
+        table.sort(told)""" % tmp_path.as_posix())
+    assert table(game.eval("told")) == ["3|-71|40.00", "3|h-78|90.00"]
+
+
 FIND = DROPS + "function at(x, noId) drops.LOOSE.at = -100 return drops.nearLoose(IRON, { X = x, Y = 0, Z = 0 }, 100, noId) end "
 
 

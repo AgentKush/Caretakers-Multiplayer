@@ -4,9 +4,11 @@
 
 Turn your solitary journey into a shared adventure. Explore the drowned world together, build and maintain your floating home, operate machinery, fight hostile creatures and work towards restoring humanity — together.
 
-Caretakers Multiplayer is an independent continuation and extensive development of the original multiplayer project by [Bemno](https://github.com/Bemno/Caretakers-Multiplayer).
+Made out of love for The Last Caretaker. Built for my two kids; perhaps someone else would like to give it a try.
 
-Unofficial fan-made modification. Not affiliated with or endorsed by the developers of The Last Caretaker.
+Beta: expect bugs. Testers and feedback are very welcome.
+
+Unofficial fan mod, not affiliated with the developers of The Last Caretaker.
 
 ---
 
@@ -170,7 +172,7 @@ The host can also manage connected players and remove individual players from a 
 
 ## Download and Installation
 
-Get the latest version from the [GitHub Releases](https://github.com/meigrafd/Caretakers-Multiplayer/releases/latest) page.
+Get the latest version from the [GitHub Releases](https://github.com/Bemno/Caretakers-Multiplayer/releases/latest) page.
 
 - **Installer:** run `Caretakers-Multiplayer-Setup-x.y.z.exe`. It finds the game through Steam's library list. Windows may say *Windows protected your PC* because the mod is not code signed. Click **More info**, then **Run anyway**.
 - **Manual:** install [UE4SS v4.0.0](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0) into `Voyage\Binaries\Win64`, then extract `Caretakers-Multiplayer-x.y.z-manual.zip` into the game folder (the one with `Voyage.exe`).
@@ -210,7 +212,8 @@ It's fair to be careful with a mod that ships an exe and a DLL. Here is everythi
 - Sends game messages to the other players through Steam's own networking (`SteamNetworkingMessages` in the game's `steam_api64.dll`), or with LAN play over UDP ports 47020 (game) and 47021 (finding servers on the local network).
 - Sends the host's save file to the guest when you join, and keeps a copy of your singleplayer saves while a multiplayer session runs, so multiplayer never changes them (`saves.py`).
 - Reads and writes the clipboard for *Copy invite* (`clip.py`).
-- Checks this repo's latest release on GitHub for the in-game update button (`update.py`). The installer it downloads is checked against the SHA-256 GitHub reports before it runs.
+- Checks this repo's latest release on GitHub for the in-game update button (`update.py`); with the nightly channel (`nightly` in `update_channel.txt` in the mod folder) also the latest one of [Caretakers-Multiplayer-nightly](https://github.com/Bemno/Caretakers-Multiplayer-nightly). The installer it downloads is checked against the SHA-256 GitHub reports before it runs.
+- Sends a bug report when a player in the session sends one (`report.py`, see *Privacy*).
 
 It does not collect or send anything else, and it has no other servers.
 
@@ -220,24 +223,29 @@ It does not collect or send anything else, and it has no other servers.
 - Each release lists SHA-256 checksums (also in `SHA256SUMS.txt`).
 - Each file has a signed build attestation from GitHub. With the [GitHub CLI](https://cli.github.com):
   ```
-  gh attestation verify Caretakers-Multiplayer-Setup-x.y.z.exe --repo meigrafd/Caretakers-Multiplayer
+  gh attestation verify Caretakers-Multiplayer-Setup-x.y.z.exe --repo Bemno/Caretakers-Multiplayer
   ```
   This proves the file was built by this repo's workflow and not changed afterwards.
 
 ## Privacy
 
-The mod only talks to the players you choose to play with (through Steam, or directly on your LAN or by IP), and to GitHub to check for a newer release of this mod. It sends no data to the developer or anyone else. To turn off the update check, delete `update.ini` in `Voyage\Binaries\Win64\ue4ss\Mods\CoopSync`.
+The mod only talks to the players you choose to play with (through Steam, or directly on your LAN or by IP), and to GitHub to check for a newer release of this mod. Apart from bug reports it sends no data to the developer or anyone else.
+
+A bug report goes to the developer's Discord only when a player chooses to send one. It holds what they wrote and the mod's and the game's logs, cleaned of player names, IP addresses, Steam IDs, and Windows account and computer names; crash dumps stay on your computer. When one player reports a bug during a session, the other players' games may send their cleaned logs for the same report, so the problem can be seen from each side. A host can also be set up to keep the reports itself.
+
+To turn off the update check, delete `update.ini` in `Voyage\Binaries\Win64\ue4ss\Mods\CoopSync`.
 
 ## Code signing
 
 The installer is not code signed. A code signing certificate would show the developer's legal name, and free signing for open source projects requires a larger project than this one for now. Instead, every file can be checked against this repo (see *How to check a download* above), or you can build it yourself from the source below.
 
 - Releases are built only by the [release workflow](.github/workflows/release.yml) from the source in this repo.
-- Every release is started and approved by hand.
+- Committer, reviewer and approver: [Bemno](https://github.com/Bemno), the only maintainer. Changes from others (pull requests) are reviewed before they are merged, and every release is approved by hand.
+- The repository account uses two-factor authentication.
 
 ## Feedback
 
-Bug reports and ideas: open an [issue](https://github.com/meigrafd/Caretakers-Multiplayer/issues). Pull requests are welcome.
+Bug reports, ideas and finding someone to play with: [Discord](https://discord.gg/X2AnHgQB2X), or open an issue here. Contact: bemno@tutamail.com
 
 ## Build it yourself
 
@@ -270,30 +278,20 @@ py -3.13 bench\bots.py 3
 
 The number is how many bots (1 to 7). They join the host on this PC; `--host <ip>` joins one on another PC. They report the game's mod list, found through Steam (`--mods <mods.txt>` names another), `--seconds` makes them leave after a while, Ctrl+C makes them leave at once. Everything they write goes to a temp folder (`--keep` keeps it for the logs); your saves and logs are not touched.
 
+## Contributors
+
+- [WeslieDE](https://github.com/WeslieDE): the Linux launcher (AppImage)
+- [meigrafd](https://github.com/meigrafd): the C++ part (fast object lookups), mooring with the game's own lines, ConnectCable for cables, persistent removals, faster Steam transfers and the null-object guard, from the fork [meigrafd/Caretakers-Multiplayer](https://github.com/meigrafd/Caretakers-Multiplayer) (0.2.62), and the sync of placed objects, end-of-play hooks and the ConnectCable crash fix (0.2.66), and the newer C++ part, code locks, portals, map marks, signal module settings, the game's own cable plug and inventory backups from his 0.3.35 (0.2.74), and co-op for up to 8 players with the features that came with it (0.3)
+- [Vxlancity](https://github.com/Vxlancity): performance and robustness pass over the mod and coopnet (0.2.43); mod sync from host to guest, full cable refunds and steady cables on a jumping boat (0.2.45); fabricator materials kept on the mirror side and silent log errors fixed (0.2.46); boat copy stepped in pieces instead of one jump (0.2.48)
+
+Thanks! Pull requests are welcome.
+
+Thanks also to everyone contributing feedback, testing and bug reports.
+
 ## License
 
-This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+Copyright (c) 2026 Bemno. Licensed under the GNU General Public License v3.0, see [LICENSE](LICENSE): you may use, change and share the code, but anything you distribute that is based on it must be released under the same license, with its source. Versions up to 0.2.6 were released under the MIT license.
 
-You may use, modify and distribute the source code under the terms of this license. Distributed derivative works must also comply with GPL-3.0, with their source.
+The release files include UE4SS (MIT license, copyright the UE4SS team).
 
-This project builds upon the original work by [Bemno – Caretakers Multiplayer](https://github.com/Bemno/Caretakers-Multiplayer), copyright (c) 2026 Bemno. All original contributions remain credited to their respective authors. Versions up to 0.2.6 were released under the MIT license.
-
-The distributed packages also include UE4SS, which is licensed separately under MIT (copyright the UE4SS team).
-
-See [LICENSE](LICENSE) for the full license text.
-
-## Credits and Acknowledgements
-
-Special thanks to:
-
-- **[Bemno](https://github.com/Bemno/Caretakers-Multiplayer)** – Original multiplayer project and foundation this project builds upon.
-- **[Vxlancity](https://github.com/Vxlancity)** – Earlier performance and synchronization improvements (0.2.43 to 0.2.46).
-- **[WeslieDE](https://github.com/WeslieDE)** – [Linux AppImage installer](installer-linux/README.md).
-
-Thanks to everyone contributing feedback, testing and bug reports.
-
----
-
-**Project:** [Caretakers Multiplayer](https://github.com/meigrafd/Caretakers-Multiplayer)  
-**Original project:** [Bemno/Caretakers-Multiplayer](https://github.com/Bemno/Caretakers-Multiplayer)  
-**Changelog:** [CHANGELOG.md](CHANGELOG.md)
+What changed in each version: [CHANGELOG.md](CHANGELOG.md)

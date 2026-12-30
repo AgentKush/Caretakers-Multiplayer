@@ -465,6 +465,8 @@ def test_dumps_of_this_and_the_last_run_stay_here(tmp_path):
     p = _game(tmp_path, "old")
     with open(os.path.join(p.ue4ss_dir, "crash_1.dmp"), "wb") as f:
         f.write(b"MDMP old")
+    # Both written in the same tick had one file time, and either could be the newest.
+    _age(os.path.join(p.ue4ss_dir, "crash_1.dmp"), 30)
     report.snapshot(p, p.last_dir, time.time() - 600)
     assert "crash_1.dmp" in os.listdir(p.last_dir)
     with open(os.path.join(p.ue4ss_dir, "crash_2.dmp"), "wb") as f:
@@ -683,3 +685,47 @@ def test_own_names_come_from_the_environment(monkeypatch):
     monkeypatch.delenv("COMPUTERNAME")
     monkeypatch.setenv("USERPROFILE", _win("C:", "Us" + "ers", "ab"))
     assert report.own_names() == []
+
+
+def test_dump_after_normal_close_is_not_a_crash(tmp_path):
+    p = _game(tmp_path, "one")
+    with open(p.ue4ss_log, "a") as f:
+        f.write("[..] Event loop end\n")
+    _age(p.ue4ss_log, 2)
+    dump = os.path.join(p.ue4ss_dir, "crash_close.dmp")
+    open(dump, "w").write("x")
+    info = report.snapshot(p, p.last_dir, time.time() - 60, exit_code=0)
+    assert info["crashed"] is False and info["exit_crash"] is True
+    assert "crash_close.dmp" in os.listdir(p.last_dir)
+    info = report.snapshot(p, p.last_dir, time.time() - 60, exit_code=3)
+    assert info["crashed"] is True and info["exit_crash"] is False
+
+
+def test_closed_from_outside_after_normal_close_is_not_a_crash(tmp_path):
+    p = _game(tmp_path, "one")
+    code = report.CLOSED_FROM_OUTSIDE
+    assert report.snapshot(p, p.last_dir, time.time() - 60, exit_code=code)["crashed"] is True
+    with open(p.ue4ss_log, "a") as f:
+        f.write("[..] Event loop end\n")
+    info = report.snapshot(p, p.last_dir, time.time() - 60, exit_code=code)
+    assert info["crashed"] is False and info["exit_code"] == code
+    assert report.snapshot(p, p.last_dir, time.time() - 60, exit_code=0xC0000005)["crashed"] is True
+    open(os.path.join(p.ue4ss_dir, "crash_close.dmp"), "w").write("x")
+    assert report.snapshot(p, p.last_dir, time.time() - 60, exit_code=code)["crashed"] is True
+
+
+def test_dump_without_normal_close_is_a_crash(tmp_path):
+    p = _game(tmp_path, "one")
+    _age(p.ue4ss_log, 2)
+    open(os.path.join(p.ue4ss_dir, "crash_mid.dmp"), "w").write("x")
+    info = report.snapshot(p, p.last_dir, time.time() - 60, exit_code=0)
+    assert info["crashed"] is True
+
+
+def test_a_closed_console_asks_for_no_crash_report(tmp_path):
+    p = _game(tmp_path, "one")
+    with open(p.ue4ss_log, "a") as f:
+        f.write("[..] Event loop end\n")
+    s = report.Sender("https://discord.test/hook", p, time.time() - 60, post=FakePost(), spawn=lambda f: f())
+    s.save_last(report.CLOSED_FROM_OUTSIDE)
+    assert s.pending().startswith(b"report|0|pending|0|")

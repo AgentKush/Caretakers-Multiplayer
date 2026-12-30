@@ -8,6 +8,7 @@ into the save folder and announces with `savefile|<path>`.
 import argparse
 import collections
 import errno
+import hashlib
 import os
 import socket
 import sys
@@ -85,6 +86,9 @@ BYE_DRAIN = 2.0
 # subprocess). Every 3 s with the alive file, coopnet and with it the game in
 # Steam's list ran on for seconds after the game had closed (user 2026-12-08).
 GAME_CHECK = 0.5
+# A game started again right away finds the coopnet of the last one still
+# putting the saves back: the new one waits this long for the io folder.
+CLAIM_WAIT = 30.0
 ACCEPTED_FILE = (saves.CLIENT + ".sav").encode()
 # The host's mod pack (modpack.py), taken only after the player said yes.
 MOD_FILE = modpack.STAGE.encode()
@@ -143,6 +147,58 @@ def game_pid():
                          encoding="mbcs", errors="replace", text=True, creationflags=0x08000000).stdout
     fields = [line.split('","') for line in out.splitlines() if GAME_EXE.lower() in line.lower()]
     return int(fields[0][1]) if fields else None
+
+
+def claim_dir(io_dir):
+    """A named mutex for the io folder, or None when another coopnet has it: the mod
+    started 18 for one game, and each of them sent every message and bug report
+    (report 20261223-125106-5ca6). Windows drops it when the process ends. 0 where
+    there are no Windows mutexes: then nothing is guarded."""
+    import ctypes
+    if not hasattr(ctypes, "WinDLL"):
+        return 0
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.restype = ctypes.c_void_p
+    key = hashlib.sha256(os.path.normcase(os.path.abspath(io_dir)).encode("utf-8")).hexdigest()[:32]
+    h = k.CreateMutexW(None, False, f"Local\\CaretakersCoopnet-{key}")
+    if h and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        release_dir(h)
+        return None
+    return h or 0
+
+
+def release_dir(handle):
+    import ctypes
+    if handle:
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def wait_for_dir(args, wait=CLAIM_WAIT):
+    """claim_dir, tried again for a while. None when the other coopnet stays, or
+    when the game ended meanwhile: the other one has seen to its logs and saves."""
+    claim = claim_dir(args.dir)
+    if claim is not None:
+        return claim
+    end = time.monotonic() + wait
+    while claim is None and time.monotonic() < end:
+        time.sleep(0.25)
+        claim = claim_dir(args.dir)
+    if claim is not None and game_gone(args, None):
+        release_dir(claim)
+        return None
+    return claim
+
+
+def write_pulse(path):
+    """Written over in place, always ten digits: opened with "w" the file was empty for
+    a moment, and the mod read that as no coopnet and started another."""
+    beat = str(int(time.time())).encode()
+    try:
+        f = open(path, "r+b", buffering=0)
+    except FileNotFoundError:
+        f = open(path, "wb", buffering=0)
+    with f:
+        f.write(beat)
 
 
 def open_game(pid=None):
@@ -785,7 +841,9 @@ class Bridge:
             return []
         cmd = args[0]
         if cmd == "list":
-            return [f"save|0|world|{n}|{int(t)}" for n, t in self.saves.worlds()] + ["save|0|listdone"]
+            other = self.saves.other_bodies()
+            return [f"save|0|world|{n}|{int(t)}" + (f"|{other[n]}" if n in other else "")
+                    for n, t in self.saves.worlds()] + ["save|0|listdone"]
         if cmd == "splist":
             return [f"save|0|sp|{n}|{int(t)}" for n, t in self.saves.sp_slots()] + ["save|0|spdone"]
         if cmd == "import":
@@ -1377,10 +1435,11 @@ class Bridge:
         self.link.tick()
 
 
-def game_closed(bridge, code):
+def game_closed(bridge, code, claim=0):
     """The game has ended (exit code, None when not known): goodbye to the
     host first, then the session's logs, the saves and the update. Each step
-    says how long it took: Steam counts the game as running until coopnet ends."""
+    says how long it took: Steam counts the game as running until coopnet ends.
+    claim: the io folder's (claim_dir), let go once its files are done with."""
     t0 = time.monotonic()
     log.info("the game is gone, cleaning up")
     # No game is served from here on. Left behind, the file told a game that
@@ -1401,9 +1460,17 @@ def game_closed(bridge, code):
         bridge.saves.recover_leftover()
     except OSError as e:
         log.error(f"the guard could not be turned off, trying again: {e}")   # at the next start
+    # Before the upload, which can take a minute: a game started again
+    # meanwhile needs a coopnet of its own.
+    release_dir(claim)
     t1 = time.monotonic()
     r.wait(60)
     log.info(f"the game has closed, exiting (cleanup {t1 - t0:.1f} s, report upload {time.monotonic() - t1:.1f} s)")
+    # Started again during the upload: the setup closes a game that uses its
+    # files. The new coopnet offers the update again.
+    if claim_dir(bridge.io_dir) is None:
+        log.info("the game runs again, no update is installed now")
+        return
     # What the host gave and the player said yes to, else a release from GitHub.
     if not bridge.hostupdate.install():
         bridge.updater.install()
@@ -1478,6 +1545,10 @@ def main():
         args.dll = os.path.abspath(args.dll)
 
     os.makedirs(args.dir, exist_ok=True)
+    # Before the log is moved aside: it is the other coopnet's when there is one.
+    claim = wait_for_dir(args)
+    if claim is None:
+        return
     if not args.udp:
         # Started with start /B its output went nowhere; the bench redirects it itself.
         log_path = os.path.join(args.dir, "coopnet.log")
@@ -1551,8 +1622,7 @@ def main():
         now = time.monotonic()
         if now - last_alive > 3:
             last_alive = now
-            with open(os.path.join(args.dir, "coopnet.alive"), "w") as f:
-                f.write(str(int(time.time())))
+            write_pulse(os.path.join(args.dir, "coopnet.alive"))
         # Without a handle (or one that cannot tell) game_gone runs tasklist,
         # 75-130 ms: then only every 3 s as before.
         if now - last_check > (GAME_CHECK if game else 3):
@@ -1560,7 +1630,7 @@ def main():
             if bridge.ring is not None:
                 game, watched = own_game(args, game, watched, bridge.ring.name)
             if game_gone(args, game):
-                game_closed(bridge, game_exit_code(game) if game else None)
+                game_closed(bridge, game_exit_code(game) if game else None, claim)
                 return
         if now - last_report > 10:
             s = bridge.session

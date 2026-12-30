@@ -183,10 +183,25 @@ local function migrateOld(s)
     store.set("hostSettings", t)
 end
 
+-- Bemno's versions up to 0.2.99 kept the host's options in one line
+-- ("autosave=20,friendlyfire=0,names=1"). Only the autosave has a setting here:
+-- 15 and 20 minutes, no steps of ours, become 10, so nobody saves less often.
+local function migrateOptions(s)
+    local v = tonumber(s:match("autosave=(%d+)"))
+    if v == 15 or v == 20 then v = 10 end
+    if not v or not inSteps(M.AUTOSAVE_STEPS, v) then return end
+    local t = store.get("hostSettings")
+    if type(t) ~= "table" then t = {} end
+    if t[M.FILE_KEYS.autosave] ~= nil then return end    -- chosen in this version already
+    t[M.FILE_KEYS.autosave] = v
+    store.set("hostSettings", t)
+end
+
 local function load()
     own = copy(M.DEFAULTS)
     if not persist then return end
     store.migrate("vardinstallningar.txt", migrateOld)
+    store.migrate("installningar.txt", migrateOptions)
     local t = store.get("hostSettings")
     if type(t) ~= "table" then return end
     for _, k in ipairs(KEYS) do

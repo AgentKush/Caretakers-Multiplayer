@@ -408,6 +408,7 @@ end
 
 -- Has this game's world the thing, loaded or not? Asked of the game's own
 -- records (native.saveHas), for one that was not found.
+function M.findLocal(id) return findLocal(id) end
 function M.savedHere(id) return M.recorded(M.localIdOf(id)) end
 -- The same for this game's own save id, whatever its name in the others.
 function M.recorded(localId)
@@ -619,12 +620,19 @@ end
 function IX.crossedGone(id, from)
     local e = IX.ownGone[id]
     if not e then return false end
-    IX.ownGone[id] = nil
-    if e.cable or not from or now() - e.at > IX.RACE_SECONDS then return false end
+    if e.cable or not from or now() - e.at > IX.RACE_SECONDS then
+        IX.ownGone[id] = nil
+        return false
+    end
+    -- The note stays for the whole window: a third player may have taken the
+    -- piece as well. Dropped at the first gone, the next one found none, and
+    -- two players kept the item, or a piece like it next to it went too.
+    if e.given then return true end
     if not (net.me and from < net.me) then
         log("gone message for %s from player %d crossed my removal: I keep it", id, from)
         return true
     end
+    e.given = true
     local taken = 0
     if e.item then
         local okR, errR = pcall(function()
@@ -920,6 +928,8 @@ function IX.farLimit(actor)
         -- A cable is as long as 50 m and more, and stands where its first
         -- end is: rolled up from the other one it was taken for unloaded.
         if cls:find("^BP_NPC_") or cls:find("^BP_ModuleCable_") or cls:find("^BP_MountedCable_") or cls:lower():find("eggsack", 1, true)
+            -- One shot 40 m off stayed for the others (upstream 0.2.65).
+            or cls:find("^BP_SeaMine")
             or actor:GetFName():ToString():find("_UAID_", 1, true) then
             limit = CFG.GONE_FAR_PLACED
         end
@@ -4346,6 +4356,30 @@ function M.removeQuiet(a)
     require("persist").destroy(a)
 end
 
+-- The boat's own cable sockets are actors that hang on modules built into it.
+-- Gone with such a module, or left on nothing, they stayed behind when the boat
+-- sailed and the cables in them were drawn across the world (upstream 0.2.96).
+-- So they go over to what the module hangs on, where they are.
+function IX.keepSockets(owner)
+    local parent = owner:GetAttachParentActor()
+    if not alive.of(parent) then return end
+    local list = {}
+    owner:GetAttachedActors(list, true, false)
+    for _, e in ipairs(list) do
+        local okG, a = pcall(function() return e:get() end)
+        a = okG and a or e
+        if (alive.class(a) or ""):find("AttachmentVirtualSocketActor", 1, true) then
+            a:K2_AttachToActor(parent, FName("None"), 1, 1, 1, false)
+            log("the cable socket %s now hangs on %s, its module goes", a:GetFName():ToString(), parent:GetFName():ToString())
+        end
+    end
+end
+function IX.destroyModule(owner)
+    local ok, err = pcall(IX.keepSockets, owner)
+    if not ok then log.error("cable sockets of a removed module: %s", tostring(err)) end
+    return require("persist").destroy(owner)
+end
+
 -- Unshared loose loot gone elsewhere (place: class, x, y, z and its item):
 -- this game's own unshared piece of that item at the place (drops.nearLoose),
 -- which has a save id of its own or none. True when it went.
@@ -4405,6 +4439,10 @@ function IX.noteWaited(slot)
             local how, class, item = (data or ""):match("^([^@]*)@([^@]*)@([^@]*)")
             how = how or data
             w[#w + 1] = { how == "l" and wire(key) or key, class, item }
+        elseif kind == "rep" then
+            -- Still broken in that save, repaired for everybody else (repair.lua).
+            local how, target = (data or ""):match("^(l?)([%d%.]+)$")
+            if target then w[#w + 1] = { how == "l" and wire(key) or key, target, kind = "rep" } end
         end
     end)
 end
@@ -4425,6 +4463,8 @@ local function handleGone(id, from, again, place)
     goneAt[id], goneFrom[id], IX.gonePlace[id] = now(), from, place
     -- Its removal is newer than anything still waiting for it.
     clearParked(id)
+    require("pending").clear("rep", id)
+    if M.localIdOf(id) then require("pending").clear("rep", M.localIdOf(id)) end
     -- Not here just now, perhaps back in a moment: done then.
     local waits = IX.reloadOf(id)
     if waits then waits.theirs = { from = from, place = place } return end
@@ -4515,7 +4555,7 @@ local function handleGone(id, from, again, place)
     -- destruction: taken away with K2_DestroyActor the save never knew, and
     -- after loading every broken sack hung there again (user 2026-12-10).
     if IX.destroyEgg(owner) then return end
-    require("persist").destroy(owner)
+    IX.destroyModule(owner)
 end
 IX.handleGone = handleGone
 
@@ -4526,6 +4566,10 @@ function IX.fromFarZone(from)
     local z = package.loaded.zone
     return z ~= nil and z.leaderOf ~= nil and z.leaderOf(from) == from and from ~= 1
 end
+
+-- repair.lua: is id a thing a guest leading a zone of its own can mean, for the
+-- host to keep? One made in this session is not, as with what such a guest takes.
+function M.farZone(id, from) return IX.fromFarZone(from) and not splitTag(id) end
 
 -- Something the level made here (levelmade.lua): this game's save id of it
 -- and the name it has in every game, its builder's. Sent and found by that
@@ -4570,7 +4614,7 @@ require("pending").register("gone", function(id, how)
     removedByPeer[idOf(pc) or id] = true
     remote[id], watching[id], hiddenOnBack[id], awaiting[id] = nil, nil, nil, nil
     HO.list[owner:GetAddress()] = nil
-    log("item %s taken while it was not loaded here, removed now that it is (%s)", id, require("persist").destroy(owner))
+    log("item %s taken while it was not loaded here, removed now that it is (%s)", id, IX.destroyModule(owner))
     return true
 end)
 
@@ -4959,7 +5003,7 @@ local function queueForJoiner(slot)
     sendQueue[#sendQueue + 1] = { slot = slot, kind = "idmap", f = { "end" } }
     -- What waited here when the joiner's save was made (IX.noteWaited).
     for _, f in ipairs(IX.waitedAt[slot] or {}) do
-        sendQueue[#sendQueue + 1] = { slot = slot, kind = "gone", f = f }
+        sendQueue[#sendQueue + 1] = { slot = slot, kind = f.kind or "gone", f = f }
     end
     -- After the names, so the joiner can find them. The carrier's slot goes
     -- along: the line comes from the host, not from the carrier.

@@ -713,6 +713,17 @@ local function updateSettle()
         settledAt = t
         log("world settled after %.1f s (%s; last hitch %s)", since, since >= SETTLE_MAX and "longest wait" or "calm for " .. CALM_SECONDS .. " s",
             lastHitchAt and string.format("at %.1f s", lastHitchAt) or "none")
+        -- The title window's mouse could stay over the game after a join: the
+        -- cursor showed and the mouse did not turn the view (upstream 0.2.75).
+        -- Not while something is open that the player needs it for, and not at
+        -- the host, who did not join and may have a game window open by now.
+        pcall(function()
+            local pc = localPC()
+            if role == "host" or not pc.bShowMouseCursor or mpwindow.isOpen() or pausemenu.isOpen() or death.screenOpen() then return end
+            pc.bShowMouseCursor = false
+            StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_GameOnly(pc, false)
+            log("the menu's mouse cursor was still on, taken away")
+        end)
     end
 end
 
@@ -1017,7 +1028,13 @@ local function tick()
         if leftWorld then heap.clean("world change") end
         return
     end
-    worldSince = worldSince or realTime()
+    if not worldSince then
+        -- The state lines guests still in the old world sent while the title
+        -- screen loaded: kept since net.worldLeft above, they are not for this
+        -- world. A guest keeps its own: what the host sent since is.
+        if role == "host" then net.worldLeft() end
+        worldSince = realTime()
+    end
     if not worldState and realTime() - worldStateAt >= 1 then
         worldStateAt = realTime()
         local native = require("native")

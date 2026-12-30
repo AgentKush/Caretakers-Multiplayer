@@ -5,6 +5,7 @@
 local M = {}
 local log = require("log")
 local native = require("native")
+local writeWhole = require("wholefile")
 
 local INV_CLASS = "/Script/Voyage.VoyageBaseInventoryComponent"
 local VAULT = 2             -- EVoyageInventoryType::PlayerVault
@@ -36,13 +37,32 @@ local carried = {}
 local keysLogged = false
 local lastSave = 0
 
+-- The files here are the only copies of a player's things: written whole, or
+-- the old one stays. Said once per file until a write goes through.
+local writeFailed = {}
+local function writeFile(path, text)
+    local done, why = writeWhole(path, text)
+    if not done and not writeFailed[path] then
+        log.error("inventory: %s could not be written, what was there is kept: %s", path, tostring(why))
+    end
+    writeFailed[path] = not done or nil
+    return done
+end
+
+local function readAll(path)
+    local f = io.open(path, "r")
+    local data = f and f:read("a")
+    if f then f:close() end
+    return data
+end
+
 local function pathOf(obj)
     return obj:GetFullName():match("%S+%s+(%S+)")
 end
 
 -- The files, in the game's io folder: guest_inventory_<key>.txt (a guest's
 -- things per host world, its .missing.txt beside it) and
--- host_inventory_<world>.txt (the host's own player, its .bak beside it).
+-- host_inventory_<world id>.txt (the host's own player, its .bak beside it).
 -- Until 0.3.28 they were inv_<key>.txt (.saknas.txt) and spelare_<world>.txt,
 -- and until 0.3.30 the key by the host's name was spelled namn_
 -- (store.oldKey): an old one is renamed the first time its name is asked for.
@@ -66,11 +86,19 @@ local function exists(p)
     return false
 end
 
+-- The game died between the two last steps of a write (wholefile.lua).
+local function takeTmp(p)
+    if not exists(p) and exists(p .. ".tmp") then os.rename(p .. ".tmp", p) end
+end
+
+local function ioDir() return "ue4ss/Mods/CoopSync/io/" .. ioName .. "/" end
+
 local function invPath(prefix, key)
-    local dir = "ue4ss/Mods/CoopSync/io/" .. ioName .. "/"
+    local dir = ioDir()
     local p = dir .. prefix .. key .. ".txt"
     if not renamed[p] then
         renamed[p] = true
+        takeTmp(p)
         for _, o in ipairs(oldNames(prefix, key)) do
             local old = dir .. o[1]
             if not exists(p) and exists(old .. ".txt") then
@@ -97,8 +125,12 @@ end
 
 -- The host's own player, kept by the mod: after a death the game saves the
 -- world without the player (inventories, vault, battery, health all reset).
+-- By the world's id, not its slot: a new world in a used slot got the old
+-- one's copy. A world without an id of its own has the slot's name for it, so
+-- its file keeps its name. A file by the slot's name beside an id may be the
+-- earlier world's: it is left where it is.
 local function hostFilePath()
-    local world = lobby.home()
+    local world = lobby.worldId()
     return world and invPath("host_inventory_", world)
 end
 
@@ -461,11 +493,8 @@ local function save(path, extra, force, tail)
     if type(extra) == "function" then extra = extra() end
     if extra then table.insert(lines, 1, extra) end
     for _, line in ipairs(tail or {}) do lines[#lines + 1] = line end
-    local f = io.open(path, "w")
-    if not f then return end
-    f:write(table.concat(lines, "\n"), "\n")
-    f:close()
-    -- Only a file written counts: a failed extra() or open is tried again at
+    if not writeFile(path, table.concat(lines, "\n") .. "\n") then return false end
+    -- Only a file written counts: a failed extra() or write is tried again at
     -- the next save, not after FULL_EVERY.
     lastPrint, lastFull, lastPath = okF and fp or nil, os.time(), path
 end
@@ -799,7 +828,8 @@ local function restore(path, clear)
                 packFailed[li] = true
                 missed[#missed + 1] = packedAt[li] and packedAt[li].orig or line
             end
-        elseif line ~= "" then
+        -- "#start": a mark upstream 0.2.99 wrote into its files, no item.
+        elseif line ~= "" and line ~= "#start" then
             failed = failed + 1
             packFailed[li] = true
             missed[#missed + 1] = packedAt[li] and packedAt[li].orig or line
@@ -923,15 +953,13 @@ local function saveBar(path)
     if not lines then return end
     local text = table.concat(lines, "\n") .. "\n"
     if text == barWritten then return end
-    local f = io.open(barPath(path), "w")
-    if not f then return end
-    f:write(text)
-    f:close()
+    if not writeFile(barPath(path), text) then return end
     barWritten = text
     log.debug("hotbar: %d slots saved", #lines)
 end
 
 local function restoreBar(path)
+    takeTmp(barPath(path))
     local f = io.open(barPath(path), "r")
     if not f then
         log("hotbar: nothing saved, the host's stays until the player changes it")
@@ -1085,19 +1113,57 @@ local function sayHoldings(now)
 end
 
 -- The copy's lines without the vault, written beside it and put back
--- (restore without emptying first). Returns what restore returns.
-local function putBackCarried(path, data)
+-- (clear: over what the player has). Returns what restore returns.
+local function putBackCarried(path, data, clear)
     local lines = {}
     for line in (data or ""):gmatch("[^\n]+") do
         if not line:match("^VaultInventory|") then lines[#lines + 1] = line end
     end
     local tmp = path .. ".putback"
-    local f = assert(io.open(tmp, "w"))
-    f:write(table.concat(lines, "\n"), "\n")
-    f:close()
-    local put, missed = restore(tmp, false)
+    -- Half a file would be put back as all there was.
+    assert(writeFile(tmp, table.concat(lines, "\n") .. "\n"), "not written")
+    local ok, put, missed = pcall(restore, tmp, clear)
     os.remove(tmp)
+    if not ok then error(put, 0) end
     return put, missed
+end
+
+-- Upstream 0.2.93 to 0.2.99 filed the host's own save as an ordinary world of the
+-- guest: the character in it is the other player's. This player's own things
+-- are in those versions' person_<id>.txt, by the world's id or, after it was saved
+-- into another slot, that of the world it came from (ids, the likeliest first).
+-- Put back once, over the other one's; the save tells from then on (lobby.lua,
+-- otherBody). Without such a file the player stays as the save has it: emptied
+-- it would have nothing at all.
+local function putBackOwn(ids)
+    local file
+    for id in ids:gmatch("%x+") do
+        local p = ioDir() .. "person_" .. id .. ".txt"
+        if carriedLines(p) > 0 then file = p break end
+    end
+    if not file then
+        log.warn("player: this world is another player's save, and no things of your own are kept for it (%s): left as it is", ids)
+        lobby.ownPlayer()
+        return
+    end
+    -- Without the vault: putting it back failed each time (hostTick).
+    includeVault = false
+    local ok, put, missed = pcall(function()
+        local data = readAll(file)
+        assert(data and writeFile(file .. ".bak", data), "no backup")
+        -- What the save's character has, to give back by hand.
+        assert(writeFile(file .. ".other", table.concat((snapshot()), "\n") .. "\n"), "no backup")
+        return putBackCarried(file, data, true)
+    end)
+    includeVault = true
+    if not ok then
+        -- Not over the copy: these may be the other one's things.
+        hostBroken = true
+        log.error("player: putting back your own things from %s: %s", file, tostring(put))
+        return
+    end
+    lobby.ownPlayer()
+    log.warn("player: this world was another player's save; %d of your own things put back from %s (%d not)", put or 0, file, #(missed or {}))
 end
 
 -- The host: the mod keeps a copy of the player as a backup only. A world
@@ -1123,13 +1189,10 @@ local function hostTick(now, p)
         local saved = carriedLines(path)
         -- The copy as it was at this load, kept until the next load: the file
         -- is written over every SAVE_SECONDS, a loss seen later was gone with it.
-        local src = io.open(path, "r")
-        local data = src and src:read("*a")
-        if src then src:close() end
-        if data and data ~= "" then
-            local keep = io.open(path .. ".load.bak", "w")
-            if keep then keep:write(data) keep:close() end
-        end
+        local data = readAll(path)
+        if data and data ~= "" then writeFile(path .. ".load.bak", data) end
+        local ids = lobby.otherBody()
+        if ids then return putBackOwn(ids) end
         -- Never put back (user 2026-12-13): the game alone keeps the host's
         -- things. Put back every load, the vault part failed each time (29
         -- items) and a save made right after the load held the near empty
@@ -1155,8 +1218,7 @@ local function hostTick(now, p)
         end
         if M.loadedTooLittle(n, saved) and hasLines(path) then
             hostBroken = true
-            local bak = data and io.open(path .. ".bak", "w")
-            if bak then bak:write(data) bak:close() end
+            if data then writeFile(path .. ".bak", data) end
             log.warn("player: the world gave %d items, the mod's copy has %d; not put back, the copy is kept in %s.bak",
                 n, saved, path)
         else
@@ -1194,17 +1256,14 @@ local backedUp = {}
 local function backupOnce(path)
     if not path or backedUp[path] then return end
     backedUp[path] = true
-    local src = io.open(path, "r")
-    if not src then return end
-    local data = src:read("a")
-    src:close()
+    local data = readAll(path)
     if not data or data == "" then return end
+    -- The new one first: on a full disk the oldest went for nothing.
+    local new = path .. ".newbak"
+    if not writeFile(new, data) then return end
     os.remove(path .. ".bak" .. M.BACKUPS_KEPT)
     for i = M.BACKUPS_KEPT - 1, 1, -1 do os.rename(path .. ".bak" .. i, path .. ".bak" .. (i + 1)) end
-    local dst = io.open(path .. ".bak1", "w")
-    if not dst then log.error("inventory: no backup of %s", path) return end
-    dst:write(data)
-    dst:close()
+    os.rename(new, path .. ".bak1")
     log.debug("inventory: %s kept as it was in .bak1", path)
 end
 
@@ -1220,17 +1279,13 @@ local function guestSave(force)
     end, force, carried)
     -- Still being read (save): the bar and the copy when the file is written.
     if r == "pending" then return end
+    if r == false then return false end
     local okB, errB = pcall(saveBar, filePath())
     if not okB then log.error("hotbar error while saving: %s", tostring(errB)) end
     local np = namePath()
     if not np then return end
-    local src = io.open(filePath(), "r")
-    local data = src and src:read("*a")
-    if src then src:close() end
-    if data and data ~= "" then
-        local dst = io.open(np, "w")
-        if dst then dst:write(data) dst:close() end
-    end
+    local data = readAll(filePath())
+    if data and data ~= "" then writeFile(np, data) end
 end
 
 -- Called on the mod tick once the world has settled (main.lua waits 30 s).
@@ -1265,10 +1320,14 @@ function M.tick(now)
         -- Back as the guest in a copy of a world it hosted itself: its things are in
         -- its own host file for that world (user 2026-12-05, swapping host).
         local origin = lobby.ownOrigin()
-        local own = origin and invPath("host_inventory_", origin)
+        local own
         -- "<world> (2)": a second copy the other player kept of it (lobby.lua, CP).
-        local plain = origin and not hasLines(own) and lobby.unnumbered(origin)
-        if plain then own = invPath("host_inventory_", plain) end
+        for _, name in ipairs({ origin or false, origin and lobby.unnumbered(origin) }) do
+            -- By the world's id, or by its slot from before 0.3.37.
+            for _, key in ipairs(name and { lobby.idOf(name), name } or {}) do
+                if not hasLines(own) then own = invPath("host_inventory_", key) end
+            end
+        end
         if origin and not hasLines(path) then
             if hasLines(own) then
                 log("inventory: the former host's own things from %s", own)
@@ -1345,6 +1404,8 @@ function M.flush(why)
     seated = body
     local ok, err = pcall(guestSave, true)
     seated = nil
+    -- Not written (said in writeFile).
+    if ok and err == false then return false end
     if ok then log.debug("inventory: saved before %s: %s", tostring(why), "ok")
     else log("inventory: saved before %s: %s", tostring(why), tostring(err)) end
     return ok
@@ -1353,7 +1414,9 @@ end
 -- A new world load starts over.
 function M.reset()
     restored, hostSeen, pendingWorn, pendingEquip, guestBroken, carried = false, nil, nil, nil, false, {}
-    backedUp = {}
+    backedUp, renamed = {}, {}
+    -- Of the world that was left: the next one's copy is judged anew at its load.
+    hostBroken = nil
     pendingMaps, wornTypes = nil, {}
     savePass, passDropped = nil, 0
     bodyPawn, seated = nil, nil

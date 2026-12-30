@@ -21,6 +21,8 @@
 --   guestProgression host world key -> own skills etc. as a guest (prog.lua)
 --   npcDead          world -> save id -> time: creatures killed in a far zone (npc.lua)
 --   worldIds         the host's: slot name -> the world's id, the guests' key (lobby.lua)
+--                    and the name of each autosave -> the same
+--   otherBody        save name in small letters -> { ids, at }: the character in it is another player's (lobby.lua)
 --   copies           a guest's: its copy of a host's world -> that world's id (lobby.lua)
 --   copiedFrom       a copy's world id -> its guests' keys in the world it came from (lobby.lua)
 --   slotSince        the host's: slot name -> when another world was put into it (lobby.lua)
@@ -42,6 +44,8 @@ local dir           -- "ue4ss/Mods/CoopSync/io/<name>/"
 local path
 local data = {}
 local log = require("log")
+local writeWhole = require("wholefile")
+local writeFailed = false   -- said once until a write goes through
 
 local function readFile(p)
     local f = io.open(p, "rb")
@@ -54,8 +58,9 @@ end
 local function load()
     data = {}
     local s, from = readFile(path), path
-    if not s then s, from = readFile(path .. ".tmp"), path .. ".tmp" end
-    if not s then return end
+    -- Empty: a write on a full disk before 0.3.37.
+    if not (s and s:find("%S")) then s, from = readFile(path .. ".tmp"), path .. ".tmp" end
+    if not (s and s:find("%S")) then return end
     local v, err = json.decode(s)
     if type(v) == "table" then
         data = v
@@ -75,13 +80,12 @@ local function save()
         log.error("state.json could not be written: %s", tostring(text))
         return false
     end
-    local tmp = path .. ".tmp"
-    local f = io.open(tmp, "wb")
-    if not f then return false end
-    f:write(text, "\n")
-    f:close()
-    os.remove(path)
-    return os.rename(tmp, path) and true or false
+    local done, why = writeWhole(path, text .. "\n")
+    if not done and not writeFailed then
+        log.error("state.json could not be written, the one before it is kept: %s", tostring(why))
+    end
+    writeFailed = not done
+    return done
 end
 
 -- ioName: the game's io folder (main, or the bench's host/guest). Again with

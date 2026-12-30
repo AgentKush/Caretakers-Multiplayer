@@ -183,3 +183,36 @@ def test_the_marker_file_does_not_change_the_fingerprint(tmp_path):
     with_marker = modpack.fingerprint(str(mods), "ListedMod")
     (base / "enabled.txt").unlink()
     assert modpack.fingerprint(str(mods), "ListedMod") == with_marker
+
+
+def _game(tmp_path):
+    """<game>/Binaries/Win64/ue4ss/Mods, as installed."""
+    mods = tmp_path / "Voyage" / "Binaries" / "Win64" / "ue4ss" / "Mods"
+    mods.mkdir(parents=True)
+    return mods, tmp_path / "Voyage" / "Mods"
+
+
+def test_a_mod_with_game_files_is_marked(tmp_path):
+    mods, content = _game(tmp_path)
+    _mod(mods, "Pack")
+    _mod(mods, "Small")
+    (content / "Pack" / "Content" / "Paks").mkdir(parents=True)
+    (content / "Small").mkdir()             # a folder without paks is none
+    pak = content / "Pack" / "Content" / "Paks" / "Pack.pak"
+    pak.write_bytes(b"12345")
+    man = modpack.manifest(str(mods))
+    assert man["Pack"][3] is True and man["Small"][3] is False
+    line = modpack.encode(man)
+    assert "Pack=%s:%d:c" % man["Pack"][:2] in line
+    assert modpack.decode(line) == man
+
+
+def test_other_game_files_are_another_version(tmp_path):
+    mods, content = _game(tmp_path)
+    _mod(mods, "Pack")
+    alone = modpack.fingerprint(str(mods), "Pack")
+    (content / "Pack").mkdir(parents=True)
+    (content / "Pack" / "a.pak").write_bytes(b"1")
+    first = modpack.fingerprint(str(mods), "Pack")
+    (content / "Pack" / "a.pak").write_bytes(b"12")
+    assert len({alone, first, modpack.fingerprint(str(mods), "Pack")}) == 3

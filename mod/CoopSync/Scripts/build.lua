@@ -748,6 +748,40 @@ function M.fromItem(key, classPath, loc, rot, peerModuleId, itemPath, from)
     log.debug("build: blueprint %s of %s turned into the item %s (%s, no module): made from the item, %s", key, who(from), itemPath, classPath, how)
 end
 
+-- The item a module was built from, on the copy too. The game sets it on what a
+-- blueprint makes (ModuleComponent.ItemAsset); a module made from its class has
+-- the class's own. A mod can add pieces that are a stock class with an item of
+-- its own and tell them apart by that alone: the NWG Extender Pack's 8 to 20 port
+-- extenders are the game's 4 port one, and all 25 kinds stood here as plain
+-- 4 port extenders, with no socket for a cable in any of the added ports
+-- (2026-12-30). Set at once: such a mod looks at a new piece a moment after it
+-- was made.
+function M.setItem(a, itemPath)
+    if not itemPath or itemPath == "" then return false end
+    local ok, set = pcall(function()
+        local c = a:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageModuleComponent"))
+        if not (c and c:IsValid()) then return false end
+        local item = StaticFindObject(itemPath)
+        if not (item and item:IsValid()) then
+            pcall(LoadAsset, itemPath)
+            item = StaticFindObject(itemPath)
+        end
+        if not (item and item:IsValid()) then
+            log.warn("build: the item %s is not in this game (a mod the others have?), %s stays a plain one", itemPath, pathOf(a))
+            return false
+        end
+        -- The field a blueprint names its item in may hold a pattern as well.
+        local kind = StaticFindObject("/Script/Voyage.VoyageItem")
+        if not (kind and kind:IsValid() and item:IsA(kind)) then return false end
+        local has = c.ItemAsset
+        if has and has:IsValid() and has:GetAddress() == item:GetAddress() then return false end
+        c.ItemAsset = item
+        return true
+    end)
+    if not ok then log.error("build: item of %s: %s", itemPath, tostring(set)) end
+    return ok and set
+end
+
 local function buildRemote(key, classPath, loc, rot, peerModuleId, itemPath, m, from)
     removeRemote(key, "built at " .. who(from))
     recentRemote[#recentRemote + 1] = { loc = loc, t = now() }
@@ -766,6 +800,7 @@ local function buildRemote(key, classPath, loc, rot, peerModuleId, itemPath, m, 
     -- in (no power on land, 2026-11-16). The runtime spawn gives the id at once.
     local a = runtimeSpawn(classPath, loc, rot) or summon(classPath)
     if not a then log.error("build: module %s could not be created", classPath) return end
+    M.setItem(a, itemPath)
     if hasItem and M.plainPiece(a) then
         M.plain[classPath] = true
         destroyLocal(pathOf(a))

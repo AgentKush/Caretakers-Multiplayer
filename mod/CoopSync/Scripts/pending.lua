@@ -29,7 +29,7 @@ local M = {}
 M.MAX, M.EVERY, M.SAVE_EVERY, M.PER_TICK = 5000, 10, 5, 100
 -- gonp (placegone.lua) looks through every loose piece near: 20 of them cost about as
 -- much as the drops of one burst; those far off cost nothing.
-M.COST = { gone = 100, gonp = 20, swed = 1, pwish = 1 }
+M.COST = { gone = 100, gonp = 20, swed = 1, pwish = 1, rep = 20 }
 -- Kinds that take something away: true of an older save of this world as well. A power
 -- wish is not, a switch may have been set anew since.
 M.AGAIN = { gone = true, gonp = true, swed = true }
@@ -39,6 +39,7 @@ M.GAP = { pwish = 2, swed = 1 }
 
 local log = require("log")
 local json = require("json")
+local writeWhole = require("wholefile")
 local handlers = {}
 local list, world, dirty, dirtyAt, passAt = nil, nil, false, 0, -100
 local queue, qi = nil, 1     -- this pass's keys, and where it is
@@ -85,7 +86,8 @@ local function load()
     if dirty then save() end
     list, world, dirty, count, finished, held = {}, w, false, 0, {}, nil
     local p, before = fileOf(w)
-    local f = p and (io.open(p, "rb") or io.open(before, "rb"))
+    -- The .tmp: the game died between the two last steps of a write (wholefile.lua).
+    local f = p and (io.open(p, "rb") or io.open(p .. ".tmp", "rb") or io.open(before, "rb"))
     if f then
         local ok, v = pcall(json.decode, f:read("a"))
         f:close()
@@ -107,13 +109,14 @@ function save()
     for k, e in pairs(list) do all[k] = e end
     local ok, text = pcall(json.encode, all)
     if not ok then log.error("pending: %s", tostring(text)) return end
-    local f = io.open(p .. ".tmp", "wb")
-    if not f then return end
-    f:write(text)
-    f:close()
-    os.remove(p)
-    os.rename(p .. ".tmp", p)
-    dirty = false
+    local done, why = writeWhole(p, text)
+    if not done then
+        -- Tried again after SAVE_EVERY.
+        if not M.writeFailed then log.error("pending: %s could not be written: %s", p, tostring(why)) end
+        dirty, dirtyAt, M.writeFailed = true, now(), true
+        return
+    end
+    dirty, M.writeFailed = false, nil
 end
 
 function M.register(kind, fn) handlers[kind] = fn end
@@ -194,10 +197,12 @@ local function put(w, text)
     local p, before = pathOf(w)
     if not p then return end
     os.remove(p)
+    os.remove(p .. ".tmp")
     -- Nothing waits: said in the file where one of the old name could be read for it.
     if not text and before ~= p then text = "{}" end
-    local f = text and io.open(p, "wb")
-    if f then f:write(text) f:close() end
+    local done, why = true, nil
+    if text then done, why = writeWhole(p, text) end
+    if not done then log.error("pending: %s could not be written: %s", p, tostring(why)) end
 end
 
 -- The world whose lists are the current ones (npc.lua asks too).
@@ -245,7 +250,7 @@ end
 function M.drop(name)
     if name == M.place() then return end
     local p = pathOf(name)
-    if p then os.remove(p) end
+    if p then os.remove(p) os.remove(p .. ".tmp") end
     setDead(name)
 end
 
@@ -253,7 +258,7 @@ end
 -- for the one that was in it is not for this one. On the title screen too.
 function M.newWorld(name, from)
     local p, before = pathOf(from or name)
-    local f = from and p and (io.open(p, "rb") or io.open(before, "rb"))
+    local f = from and p and (io.open(p, "rb") or io.open(p .. ".tmp", "rb") or io.open(before, "rb"))
     local text = f and f:read("a") or nil
     if f then f:close() end
     put(name, text)

@@ -64,8 +64,11 @@ function question() return WINS.question ~= nil and WINS.det.DescriptionTB.text 
 
 
 def _worlds(game, *ws):
-    for n, t in ws:
+    """coopnet's list: the worlds told before and these."""
+    game.listed = getattr(game, "listed", ()) + ws
+    for n, t in game.listed:
         game.write_in("save|0|world|%s|%d\n" % (n, t))
+    game.write_in("save|0|listdone\n")
     game.run("pump()")
 
 
@@ -202,3 +205,13 @@ def test_every_language_has_the_question():
         texts = re.findall(r'\b(?<!mp_)%s = "([^"]+)"' % key, src)
         assert len(texts) == n, key
         assert all(t.count("%s") == (1 if key in ("newer_auto", "newer_slot", "help_newer") else 0) for t in texts), key
+
+
+def test_an_earlier_world_of_the_slot_played_on_is_not_offered(game):
+    _lobby(game)
+    late = "Auto-Slot3-20261229-113000"
+    game.run('S = require("store") S.set("worldIds", { Slot3 = "wNEW", ["%s"] = "wOLD", ["%s"] = "wNEW" })' % (late, NAME))
+    _worlds(game, ("Slot3", 1000), (late, 9000))
+    assert _newer(game) is None
+    _worlds(game, (NAME, 5000))                                   # its own, older than the other one's
+    assert _newer(game) == NAME

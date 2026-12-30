@@ -1,5 +1,7 @@
 """hostset.lua: the host's settings page, sent to the guests (hset), and the kick
 (needle idea 8) as lobby.lua and the pause menu use it."""
+import pytest
+
 from conftest import SCRIPTS, table
 from test_lobby import _lobby, _sent
 
@@ -509,6 +511,36 @@ def test_the_old_file_moves_into_state_json(game):
     assert hs.get("hints") is False and hs.get("max") == 6 and hs.get("respawn") == 1000
     assert not (game.io / "vardinstallningar.txt").exists()
     assert game.state()["hostSettings"] == {"driftHints": False, "maxPlayers": 6, "respawnRangeMeters": 1000}
+
+
+@pytest.mark.parametrize("minutes, taken", [(0, 0), (5, 5), (10, 10), (15, 10), (20, 10), (30, 30)])
+def test_the_autosave_choice_of_0299_is_kept(game, minutes, taken):
+    old = game.io / "installningar.txt"
+    old.write_text("autosave=%d,friendlyfire=1,names=0" % minutes, encoding="utf-8")
+    _, hs = _hostset(game, 1)
+    assert hs.get("autosave") == taken and not old.exists()
+    assert game.state()["hostSettings"] == {"autosaveMinutes": taken}
+
+
+def test_the_old_autosave_choice_does_not_replace_a_newer_one(game):
+    old = game.io / "installningar.txt"
+    old.write_text("autosave=30,friendlyfire=0,names=1", encoding="utf-8")
+    game.write_state({"hostSettings": {"autosaveMinutes": 2, "maxPlayers": 6}})
+    _, hs = _hostset(game, 1)
+    assert hs.get("autosave") == 2 and hs.get("max") == 6 and not old.exists()
+
+
+def test_the_old_autosave_choice_leaves_the_other_settings(game):
+    (game.io / "installningar.txt").write_text("autosave=0,friendlyfire=0,names=1", encoding="utf-8")
+    game.write_state({"hostSettings": {"maxPlayers": 6, "driftHints": False}})
+    _, hs = _hostset(game, 1)
+    assert hs.get("autosave") == 0 and hs.get("max") == 6 and hs.get("hints") is False
+
+
+def test_a_strange_options_file_keeps_the_default(game):
+    (game.io / "installningar.txt").write_text("autosave=7,names=1", encoding="utf-8")
+    _, hs = _hostset(game, 1)
+    assert hs.get("autosave") == 10 and "hostSettings" not in game.state()
 
 
 def test_bad_values_in_state_json_keep_the_default(game):

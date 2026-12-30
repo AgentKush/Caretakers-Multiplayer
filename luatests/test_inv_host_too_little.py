@@ -2,7 +2,7 @@
 mod's copy (lamp, pistol, backpack) was not put back because the count was not
 0, and 20 s later the near empty player was written over it (user 2026-12-10)."""
 
-from test_inv_flush import INV
+from test_inv_flush import ALIVE, INV
 
 COPY = ("#body|10.000|100.000\n"
         "EquipmentComponent|1|/Game/Items/Lamp.Lamp|1|1|30|\n"
@@ -58,3 +58,22 @@ def test_a_save_without_the_player_character_gets_the_copy_back(game):
     assert game.eval('next(PACK.slots) ~= nil') is True
     assert game.eval('readf("host_inventory_W.txt.putback")') is None
     assert any("held no player character" in l for l in game.eval("logs").values())
+
+
+def test_a_new_world_in_a_used_slot_does_not_get_the_old_ones_copy(game):
+    """The copy was named by the slot: the new world's player was not backed up all
+    session, and after a save without the player got the old world's things."""
+    game.run(INV)
+    game.run(ALIVE + 'ROLE, WORLDID = "host", "w2" package.loaded.prog = { playerMissing = true }')
+    game.run('writef("host_inventory_W.txt", %r) for _ = 1, 25 do tick(1) end' % COPY)
+    assert game.eval('next(PACK.slots) == nil') is True
+    game.run('put(PACK, 0, IRON, 5) tick(21) tick(21)')
+    assert "Iron" in game.eval('readf("host_inventory_w2.txt")')
+    assert game.eval('readf("host_inventory_W.txt")') == COPY
+
+
+def test_a_copy_kept_for_one_world_does_not_stop_the_next_ones(game):
+    game.run(INV)
+    game.run(ALIVE + 'ROLE = "host" writef("host_inventory_W.txt", %r) for _ = 1, 25 do tick(1) end' % COPY)
+    game.run('WORLDID = "w2" inv.reset() put(PACK, 0, IRON, 5) for _ = 1, 60 do tick(1) end')
+    assert "Iron" in (game.eval('readf("host_inventory_w2.txt")') or "")

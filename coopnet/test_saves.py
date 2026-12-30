@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import time
 
@@ -515,3 +517,76 @@ def test_vault_under_the_old_name_still_undoes_a_cut_off_session(tmp_path):
     assert slot.read_bytes() == b"slot 1 before the cut off session"
     assert not (store / ".vakt").exists()
     assert not (store / saves.VAULT).exists()
+
+
+ID, FROM = "a" * 32, "b" * 32
+
+
+def _filed_by_upstream(s, folder=None):
+    """varldar.json as 0.2.99 leaves it with the host's save in Slot3 and one autosave."""
+    history = []
+    for name, data in (("Slot3", b"the host's"), ("Auto-Slot3-20261224-101010", b"the host's, later")):
+        with open(os.path.join(s.cur(), name + ".sav"), "wb") as f:
+            f.write(data)
+        history.append(hashlib.sha1(data).hexdigest()[:12])
+    index = {"machine": "m", "others": ["slot3", "Auto-Slot3-20261224-101010", "gone"],
+             "worlds": {"Slot3": {"id": ID, "history": history, "from": [FROM, "../../x"]}, "a": {"id": "c" * 32, "history": []}}}
+    path = os.path.join(folder or s.store, saves.INDEX)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(index, f)
+    return path
+
+
+def test_saves_filed_by_upstream_are_told_as_the_other_players(tmp_path):
+    s = _tree(tmp_path)
+    assert s.other_bodies() == {}
+    path = _filed_by_upstream(s)
+    before = open(path, "rb").read()
+    ids = f"{ID}/{FROM}"
+    assert s.other_bodies() == {"Slot3": ids, "Auto-Slot3-20261224-101010": ids}
+    # In a session too, and the list itself stays where it is.
+    s.guard_on()
+    assert os.path.exists(path) and s.other_bodies() == {"Slot3": ids, "Auto-Slot3-20261224-101010": ids}
+    s.guard_off()
+    assert open(path, "rb").read() == before
+
+
+def test_a_save_written_since_is_the_players_own(tmp_path):
+    s = _tree(tmp_path)
+    _filed_by_upstream(s)
+    s.other_bodies()
+    with open(os.path.join(s.store, "Slot3.sav"), "wb") as f:
+        f.write(b"played on and saved")
+    assert list(s.other_bodies()) == ["Auto-Slot3-20261224-101010"]
+
+
+def test_a_list_moved_in_by_an_earlier_build_is_found(tmp_path):
+    s = _tree(tmp_path)
+    s.guard_on()
+    _filed_by_upstream(s, s.coop)
+    assert "Slot3" in s.other_bodies()
+
+
+def test_a_list_that_is_none_tells_nothing(tmp_path):
+    s = _tree(tmp_path)
+    for text in ("", "[]", '{"others": 1, "worlds": {}}', '{"others": ["a", 2], "worlds": {"a": {"history": 3}}}'):
+        with open(os.path.join(s.store, saves.INDEX), "w", encoding="utf-8") as f:
+            f.write(text)
+        assert s.other_bodies() == {}
+
+
+def test_upstreams_copies_on_their_way_stay_out_of_savegames(tmp_path):
+    s = _tree(tmp_path)
+    os.makedirs(os.path.join(s.store, saves.INCOMING))
+    s.guard_on()
+    assert not os.path.exists(os.path.join(s.coop, saves.INCOMING))
+    assert os.path.isdir(os.path.join(s.store, saves.INCOMING))
+
+
+def test_the_list_sent_to_the_game_carries_the_ids(tmp_path):
+    import coopnet
+    s = _tree(tmp_path)
+    _filed_by_upstream(s)
+    lines = coopnet.Bridge.save_command(type("B", (), {"saves": s})(), ["list"])
+    assert [l.split("|")[5:] for l in lines if "|Slot3|" in l] == [[f"{ID}/{FROM}"]]
+    assert [len(l.split("|")) for l in lines if "|world|a|" in l] == [5] and lines[-1] == "save|0|listdone"

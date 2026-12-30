@@ -29,7 +29,7 @@ HEAD = 200_000
 TEXT_EXT = (".log", ".txt", ".xml", ".runtime-xml", ".json", ".ini")
 MIN_GAP = 60
 KEEP_CRASHES = 2
-AGENT = "CaretakersMultiplayer (https://github.com/meigrafd/Caretakers-Multiplayer)"
+AGENT = "CaretakersMultiplayer (https://github.com/Bemno/Caretakers-Multiplayer)"
 # A profile folder's name up to the next path separator, spaces included
 # (C:\Users\First Last\...). It stops at a quote, at a character no Windows
 # file name has, and before the drive of a second path in the same line.
@@ -70,8 +70,31 @@ class Paths:
         self.now_dir = os.path.join(reports, "now")
 
 
-def crashed(exit_code, crash_dir, ue4ss_dump):
-    return bool(crash_dir or ue4ss_dump) or exit_code not in (None, 0)
+def crashed(exit_code, crash_dir, ue4ss_dump, exit_crash=False):
+    return bool(crash_dir or (ue4ss_dump and not exit_crash)) or exit_code not in (None, 0)
+
+
+# STATUS_CONTROL_C_EXIT: ended from outside, as when UE4SS' console window is closed.
+CLOSED_FROM_OUTSIDE = 0xC000013A
+
+
+def closed_normally(log_path):
+    """UE4SS writes "Event loop end" when the game shuts down normally."""
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(max(0, os.path.getsize(log_path) - 4000))
+            return b"Event loop end" in f.read()
+    except OSError:
+        return False
+
+
+def closed_before(log_path, dump):
+    """A dump after a normal close with exit code 0 is a crash while closing (in the graphics driver for a
+    player quitting to install an update, 2026-12-20): nothing lost, so no prompt."""
+    try:
+        return closed_normally(log_path) and os.path.getmtime(dump) >= os.path.getmtime(log_path)
+    except OSError:
+        return False
 
 
 def _newest(paths, since):
@@ -93,8 +116,12 @@ def snapshot(paths, dest, since, exit_code=None, names=()):
     dump = _newest(glob.glob(os.path.join(paths.ue4ss_dir, "crash_*.dmp")), since)
     if dump:
         shutil.copy2(dump, dest)
+    exit_crash = bool(dump) and not crash and exit_code == 0 and closed_before(paths.ue4ss_log, dump)
+    # Quit to desktop and the console closed on the way out: reported as a crash by a
+    # player who had just saved (report 20261224-172400-d836).
+    ended = 0 if exit_code == CLOSED_FROM_OUTSIDE and closed_normally(paths.ue4ss_log) else exit_code
     info = {"time": time.time(), "since": since, "exit_code": exit_code,
-            "crashed": crashed(exit_code, crash, dump),
+            "crashed": crashed(ended, crash, dump, exit_crash), "exit_crash": exit_crash,
             "crash_dir": os.path.basename(crash) if crash else None, "sent": False,
             "names": list(names)}
     with open(os.path.join(dest, "info.json"), "w", encoding="utf-8") as f:

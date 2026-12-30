@@ -6,6 +6,13 @@ Network protocol 0.5.10-mp8: all players need this build.
 
 ### Fixed
 
+#### Other mods
+
+- A piece another player builds keeps the item it was built from. Mods that add parts on top of the game's own (such as the bigger extenders of the NWG Extender Pack) showed up for the others as the plain part, and cables did not fit.
+- A mod with game files of its own (`.pak`) is no longer sent by the mod sync, which could only send half of it. A joining player without it, or with another version, is told which mod to install.
+- A guest who started the game through an invite could be asked about mods they already had.
+- Mods that are switched off or missing, and UE4SS's own, are no longer told as a difference (upstream 0.2.61, 0.2.68).
+
 #### Saves
 
 - A guest's copy of the host's world was written over even after that player had hosted it and played on. It is left as it is now, and the host's world goes into `<host>-<world> (2)` (upstream 0.2.93).
@@ -13,6 +20,15 @@ Network protocol 0.5.10-mp8: all players need this build.
 - Loading a slot asks which one to load when the world has a newer autosave (upstream 0.2.92).
 - After the host changed, a third player did not find their items and own skills in another guest's copy of the world. A copy now remembers the world it came from; one written before this build does so once it is written again. With separate skills, a guest's own are also found when the same host is joined another way (LAN instead of Steam).
 - What others took far from the host came back when the host went on from an autosave or saved into another slot: the list is kept with the world as it was saved.
+- A full disk could leave settings, inventories and their backups empty. The old file now stays until the new one is written whole.
+- An autosave took on the world that later came into its slot, and guests got their things from the wrong world. It now remembers its own world.
+- A new world in a used slot got the old world's copy of the host's inventory. The copy now goes by the world, not the slot.
+- A world that upstream 0.2.93 to 0.2.99 had copied from another host put the player in that host's body, with that host's things. The player's own things are put back when they host it, and what the other one had is kept in a file beside them. Skills, level and vault stay as the save has them.
+- The start mark that upstream 0.2.99 writes into inventory files was reported as a lost item at every join.
+- Changes guests made in the old world while the host loaded another save could be applied in the new one.
+- Worlds were shown twice in the list after one was deleted.
+- The host's autosave choice from 0.2.99 is taken over (15 and 20 minutes become 10).
+- Removals still waiting in a 0.2.99 world for a place that was not loaded are not taken over: what was taken there can be back once.
 
 #### Things
 
@@ -24,6 +40,8 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A machine another player built on the boat could throw it into the air: only its main part was joined to the hull, its other solid parts shoved it. They are joined as well now, and a part that cannot be joined no longer pushes.
 - A vehicle's end is told only by the game that runs it, or where it was taken apart (upstream 0.2.65, 0.3.00-n1).
 - Charge and wear written to an item in a box were not found by the game (upstream 0.3.00-n2).
+- When three players took the same piece at once, two of them could keep it.
+- A sea mine shot from more than 30 m away stayed for the other players (upstream 0.2.65).
 
 #### Crashes and the rest
 
@@ -35,6 +53,10 @@ Network protocol 0.5.10-mp8: all players need this build.
 - The anchors fell again while another player sailed the boat and its own player was ashore.
 - Guests stayed behind when the host loaded a world soon after making a new one (upstream 0.2.89).
 - The AppImage brings the X11 helper libraries minimal systems lack.
+- After an update from the menu, the setup waits until the game and coopnet have closed, and a few seconds more, before it starts the game again: Steam could answer "game already running" (upstream).
+- A second coopnet could be started for the same game, and would have sent every message twice (upstream 0.2.90).
+- Nightly versions (such as 0.3.00-n2) are understood by the updater, and the Stable or Nightly choice made in 0.2.98 or 0.2.99 is kept. The menu has no page for that choice in this build.
+- Linux: an update installed by the AppImage over a manual zip was offered again at every start.
 
 #### Creatures
 
@@ -54,6 +76,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 - Mounted cables and hoses laid between things behind the boat's stern stayed fixed in the world, so the boat hung on them and could not go ahead. A mounted cable with both ends on a boat or vehicle is now fastened to it, also one from the save the boat has left behind (reports 20261221-235813, 20261222-000045).
 - A wind turbine a guest had built on the boat fell off at the host when a shot hit it, and hung upside down through the deck: the host's copy was marked as a loose piece, which the game lets go at any hit (report 20261222-003820).
 - The gyrocopter's engine went out as a guest took off: the host no longer lowers a vehicle's levels while a player drives it (report 20261220-214115).
+- When another player removes a module that carries the boat's own cable sockets, the sockets stay with the boat (upstream 0.2.96).
 
 #### Players
 
@@ -63,6 +86,8 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A grenade another player threw was not seen or heard: the game makes it only for the one who throws it. The others now see it fly, blink and explode or burn, at the place where it did for its thrower; it deals its damage in the thrower's game alone (report 20261221-231817).
 - A dead robot another player had carried could be seen but not taken apart or picked up: only its picture was moved, its body stayed where he had lifted it. The body now comes along (report 20261221-233927).
 - While diving, the game's death sound came every 80 seconds though nobody died: under water the game takes a character's health, and each diving player's puppet died in the other games and was made anew. A puppet's health is now filled up every second (report 20261221-215325).
+- A player revived in the cold froze to death again within seconds. They are now kept warm for five minutes (upstream 0.2.55).
+- The mouse cursor could stay on over the game after a join, and the mouse did not turn the view (upstream 0.2.75).
 
 #### Missions
 
@@ -73,6 +98,10 @@ Network protocol 0.5.10-mp8: all players need this build.
 - Soil a guest threw into a plant bed stayed in his game: the others read "soil volume 0 %". The game's call that fills the bed is now heard through the DLL and the new level goes to the host at once (report 20261221-204105).
 - The direction of a mounted cable (balance, in, out) a player set with F stayed in his own game. It is now shared, and a player who joins gets it (report 20261221-235503).
 - A tree's fruit was missing for the others, fell off the branch in their games, or went into another player's backpack when lifted: every game grew its own fruit and shared it as a loose item. A tree now bears in one game only, and its fruit hangs on the others' trees at the size it has grown to (reports 20261221-212837, -213026).
+- A saved cable the game left unplugged at one end when the world loaded stayed out, and the machine behind it had no power. The host now plugs that end in again when its socket is there, and makes the cable longer first when it is too short, up to the longest it may get. An end a player pulled out stays out (upstream 0.2.99).
+- A module repaired while it was not loaded for the host was broken again after loading. The repair is now kept and done once the module's place loads, for the other players too.
+- A fabricator could stop in the middle of its queue: its own change between on and standby was set in the other games as if a player had pressed the button. Only off and on by a player are shared now.
+- A door pressed right after another player had pressed it stayed different for that player.
 
 ### Logs and reports
 
@@ -80,6 +109,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A fabricator's working sound is sometimes missing for the host; the cause is not found. The log line for it now carries everything the sound depends on.
 - A plant a guest set on the boat's roof hung under the roof; both games had it where the guest let go of it. The log now says how a piece stood when it was let go of: its turn, what is under it and how far the player is above it.
 - A crate fell from the ceiling below deck in a fight (report 20261221-221004); no log had a line of it, the cause is not found. The log now says when a fastened crate lies loose with nobody holding it.
+- Closing the UE4SS console while quitting, or a crash of the graphics driver after the game had shut down, is no longer asked about as a crash (upstream).
 
 ## 0.3.36 — pings, respawn at players as a host setting, joining a host of another version, the DLL watches every class the mod asks for
 
@@ -1075,6 +1105,550 @@ Sessions can now hold a host and up to seven guests. Not yet tested in the game,
 - The host's world scans are spread out (one heavy scan per tick), so fewer stutters with many machines and containers
 - A Steam invite that arrives while you are in a world is kept for two minutes: the pause menu shows it, and the title menu offers "Join <name>"
 - Includes everything from 0.2.30 and 0.2.31 below
+
+## 0.2.99 — 2026-12-28
+
+A big one: a calmer boat you can move around on while the other player drives, enemies that go for both of you, and fewer things that vanish or come loose. Both players need this version.
+
+**Boat**
+- Fix: the boat could thrash around when the passenger dropped something inside the hull
+- Fix: the boat no longer jumps for the passenger when a game stutters
+- Walk the stairs and carry things on deck at full speed (a barrel can still slip below about 30 fps)
+- Fix: modules built next to the boat were attached to it for the other player
+
+**Cables**
+- Fix: the boat's cables could come loose for both when the guest was moved a long way to it
+- Fix: cables that came loose at every load are plugged in again
+- Loose cable ends lie in the same place for both, and the guest's junction boxes stay
+
+**Enemies**
+- Sharks and enemies go for both players, like in singleplayer
+- Rolling enemies open up, explode and stay gone for the guest too
+- Small creatures are in about the same place for both, also those from before the guest joined
+
+**World**
+- Fix: scrap, crates and barrels vanished in front of the guest
+- Fix: scrapped furniture left a copy only the guest could see
+- Loot barrels and junk in the sea are the same for both
+- The other player's light stick gives light
+
+**Menu and connection**
+- A third player now sees "The game is full" instead of an endless "Joining…"
+- Warning when you have different mod versions
+- Multiplayer opens without other windows flashing first
+- Bigger text box for bug reports
+- Fix: a crash when the other player fired the electric pistol
+
+## 0.2.98 — 2026-12-26
+
+You can now choose which updates you get: Stable or Nightly. Still a beta for 2 players; feedback is very welcome.
+
+- New: Multiplayer > Options > Updates. Stable is the default: tested versions, about once a week. Nightly is the newest build, for testers, and can have more bugs. Both players need the same version
+- Switching back from Nightly to Stable offers the latest stable version, also when it is older
+- Until the first nightly is out, choosing Nightly gives you the stable versions as before
+- The nightly choice is for Windows; on Linux, stay on Stable
+
+## 0.2.97 — 2026-12-26
+
+Furniture on the boat stays where it stands for both players, and the photo drone flies smoothly on the other player's screen. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: desks and the monitors on them could lie on the floor for the guest while they stood in place for the host, often right after loading
+- Fix: things placed on a desk could sink through it, bounce or be thrown off
+- Fix: the other player's photo drone moved in jerks
+
+## 0.2.96 — 2026-12-26
+
+Cables no longer get left behind when the boat sails, and a Surface Runner that was stuck drives again. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the guest's game could remove the boat's built-in battery by mistake. The boat then sailed away from its own sockets, and the cables in them were stretched across the world
+- Fix: a Surface Runner with fuel did not move, even after a restart. Take the wheel and it drives again
+- Fix: a cable too short to reach its socket was plugged in and pulled out again every time the world loaded
+
+## 0.2.95 — 2026-12-26
+
+Things dropped in the water float for both players, the guest no longer crashes when the host flies the photo drone, and your things follow when you save into a new slot. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: what one player dropped in the water sank to the sea floor for the other
+- Fix: things far away could fall through the ground for the other player before the ground had loaded
+- Fix: the guest's game could crash when the host started flying the photo drone
+- Fix: after saving into a new slot and quitting right away, both players could start without their things. Both players need this version
+- Fix: containers could jump to the wrong place when the guest joined
+- Fix: scrap and other things that appeared next to a machine were sometimes only seen by one player
+- Bug reports: if the other player is not connected when you send one, their logs are sent the next time you play together
+
+## 0.2.94 — 2026-12-25
+
+Fixes a crash that could close the game in the middle of normal play. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the game could suddenly crash while you were just walking around, when the mod asked about an item the game had already removed
+
+## 0.2.93 — 2026-12-25
+
+Both players now have the world on their own computer, so either of you can host it next time. Still a beta for 2 players; feedback is very welcome.
+
+- When the host saves, the same world is saved for the guest too, in the same slot. A new world gets a new slot, and another world the guest already has there is never overwritten. Both players need this version
+- To swap host: both close the game, the other player hosts the world and you join. Each keeps their own things
+- If you both played the same world separately, the host's version takes the slot and the guest's own version is kept under Other worlds
+- Slots show the date and time of the last save, and whether you were host or guest
+- When the host exits to the menu, the guest goes to the main menu too instead of trying to join again
+- The bear (Teddy) works for both players: each has their own, and the other player sees it. After swapping host, the bears may not remember whose they are
+- Fix: the host's game could crash when leaving the world while the guest carried something
+- Fix: closing the UE4SS console window on exit is no longer reported as a crash
+
+## 0.2.92 — 2026-12-24
+
+Leaving without saving no longer loses what you played, and cables that came loose after loading are plugged in again. Still a beta for 2 players; feedback is very welcome.
+
+- The host's world is saved as an autosave when you pick Exit Game or Exit to desktop, and before you load another world from the Esc menu
+- Start hosting asks which one to load when a world has an autosave newer than its slot
+- Fix: cables could have one end loose after every load. The host now plugs that end in again when its socket is there, also in worlds that already have the problem. An end you pulled out yourself stays out
+
+## 0.2.91 — 2026-12-24
+
+The fabricator no longer loses materials or parts, the bug report box stays open while you type, and the boat no longer flies off when a dead guest's world reloads. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the fabricator spent materials for the other player too, could stop halfway through a queue and gave some parts twice. Now only the one who queued pays, and both get the same parts. The other player sees the printing, but not the queue
+- Fix: a guest who joined while the host was crafting or dropping things could have some of them twice
+- Fix: P and Backspace closed the bug report box
+- Fix: if the guest's game reloaded the world after dying, the boat could be thrown away. The guest now joins again by itself
+- Fix: after the guest joined again, both games could think the other one steered the boat
+- Fix: the recycler gave double material for a crate or scrap that was carried to it
+- Mounted cables show the flow for both players
+- A moored boat stays level over time
+- The other player stands on the floor in elevators and is visible on ladders
+
+## 0.2.90 — 2026-12-23
+
+Fixes the mod starting its connection program several times during a long session. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: in long sessions the mod could start coopnet, the program that connects the two games, again and again although it was already running. Now there is only one per game
+- Fix: because of that, a bug report could be sent many times or say that it failed
+
+## 0.2.89 — 2026-12-23
+
+The guest gets the starting Torch, and the Mods page only lists mods you added yourself. Still a beta for 2 players; feedback is very welcome.
+
+- Guest: you now get the starting Torch in a new world (key 2, or hold T and pick it). Before, the key was there but the lamp was missing. Guests who already played without one get it at the next join
+- The light of the Nebula head lamp is now visible to the other player
+- The guest follows when the host makes a new world and loads another one right after; before, the guest stayed behind and its items could be saved for the wrong world
+- Multiplayer options > Mods only lists mods you added yourself, not the ones that come with UE4SS
+
+## 0.2.88 — 2026-12-23
+
+The recycler gives back everything you put in, also for the guest and with both players using it at once. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the recycler could give too little or nothing when the guest used it with the host nearby
+- Fix: with both players using the recycler at the same time, some of the scrap or material could disappear
+- Fix: reinstalling the mod from UE4SS's own mod list while playing crashed the game. With a guest connected it can still close the host's game, so do it before you host
+- Fix: a map mark could be sent to the other player again and again
+
+## 0.2.87 — 2026-12-23
+
+Crafting no longer removes the same kind of item for the other player, the guest can fight creatures properly, and cables and hoses stay in sync when both players handle them. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: crafting an item could remove a finished one of the same kind on the boat in the other player's game, for example diesel engine cylinders
+- Fix: the guest's shots now hurt creatures, creatures shoot at the guest too, and the guest can take dead ones apart
+- Fix: a cable or hose laid by one player and moved by the other could turn into several, be impossible to pull out, or be missing for one of you
+- Fix: mounted cables laid by one player could be missing for the other
+- Fix: cables could lie inside the deck for the guest
+- Fix: with the guest driving, the boat could stop when a machine put out an item or when it hit floating materials, and loose things and carried items slid off
+- Fix: materials one player drops on the ground can be used at once for the other player's crafting, and the rest of the pile stays the same for both
+- Fix: the recycler's rollers now turn for both players
+- Fix: the host's game stuttered every 5 seconds after the guest had looted far away
+- Known: the boat can still make a sudden jump for the guest, and it can lean when the guest tows a dead shark or whale. Please send a report if you see it
+
+## 0.2.86 — 2026-12-22
+
+The host's cable extenders and their cables no longer disappear when the guest takes away one of their own, and machines no longer flip between two states. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: when the guest removed a cable extender, the host could lose a different one up to 15 m away, along with its cable connections
+- Fix: a machine that picks its own state could be switched back and forth between the two games for minutes
+
+## 0.2.85 — 2026-12-22
+
+The host no longer crashes when the guest kills a swarm creature that is already gone, and the guest sees the host's sharks where they are. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the host's game could crash when the guest killed a swarm creature that had already died for the host
+- Fix: the host's sharks and other creatures could be missing for the guest, because the copy was destroyed as soon as it was made; it is now made where the host's creature is
+- Fix: a mooring line hooked into a dead shark now shows up for the guest too
+- Fix: towing a dead shark no longer makes the mod treat the boat as moored
+
+## 0.2.84 — 2026-12-22
+
+A pile of materials in the boat's hold no longer rolls the boat onto its side. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: the mod welded loose materials dropped in the hold into the hull one by one, and a pile of them could tip an anchored or just unmoored boat right over. The mod no longer welds them; the pile still comes along with the boat
+
+## 0.2.83 — 2026-12-22
+
+Friendly fire can now be turned on in Multiplayer options, flames and muzzle flashes show at the other player, and a moored boat no longer loads leaning to one side. Still a beta for 2 players; feedback is very welcome.
+
+- New: Friendly fire in Multiplayer options, set by the host and off by default. Weapons and melee then hurt the other player
+- Fix: the flame of the flame pistol now shows at the other player, and automatic fire shows a muzzle flash for every shot
+- Fix: the other player raises the weapon again after switching weapons
+- Fix: a shark killed by the guest vanished for the guest; it now stays where it died, and the host's dead shark no longer goes on hunting
+- Fix: a boat loaded while moored could lie about 4 degrees askew until the line was taken off and put back; it now rights itself shortly after loading
+- Fix: right after joining, both characters could slide slowly over the deck until someone moved
+- Fix: joining could fail when the network helper stopped at start, while the session's save folder was being cleared
+- Fix: soil the guest puts in a plant bed now reaches the host (found by meigrafd)
+- Fix: many items taken in by the recycler at once now disappear for the other player too (found by meigrafd)
+
+## 0.2.82 — 2026-12-21
+
+Large crates no longer fall through a boat the other player drives, and a guest entering a new area no longer sends the level's lamps, doors and spawners to the host. Still a beta for 2 players; feedback is very welcome.
+
+- Fix: large crates dropped on a boat the other player drove fell through the hull and were saved deep under the sea (report from Mike5395). A crate that falls more than 3 m below where it lay on deck is put back and fastened to the boat
+- Fix: when the guest entered a new area, the level's own lamps, door panels, spawners and triggers were sent to the host, which made extra copies of some. Only things made during play are sent now
+- Fix: the game's weather volumes were sent to the other player, and removing the copy could remove the original, so weather could differ between the two games
+- The bug report now shows whether the other player's flamethrower flame arrived (for the open "no fire sync" report)
+
+## 0.2.81 — 2026-12-21
+
+Cables you lay now reach the other player even when you walk on at once, with fixes taken from meigrafd's fork (0.3.35 to 0.3.37). Still a beta for 2 players; feedback is very welcome.
+
+- Cables: a new cable is told from one of the save by what the game saved with it, not by how near the player stands, so a long cable or one laid while walking on reaches the other player plugged in at both ends (meigrafd)
+- Cables that were unloaded and come back (sailing off and back) are not sent again
+- Cables a level makes ready-wired in a room are each game's own and are no longer copied, so they no longer lie twice or loose on the floor (meigrafd)
+- The dismantle tool can no longer take apart the other player's puppet or the hidden backpack crate on it, which emptied their backpack onto the ground (meigrafd)
+- Boat engines no longer go out under way because of the guest's copy of the engine (meigrafd)
+- Exodus rocket: hatches, door, top and countdown are shared (meigrafd)
+
+## 0.2.80 — 2026-12-20
+
+Recycler output stays on the boat while the other player drives, the recycler no longer flips between players, enemy copies stay for the guest, and the host's cables stay when the guest has the menu open. Still a beta for 2 players; feedback is very welcome.
+
+- Recycler output landing on other pieces is kept on the boat for the player who is not running the boat's physics; it was left behind as the boat sailed, or lay loose in front of it and stopped it
+- When both players stand at the recycler, the one closest runs it; before, it switched between the two games twice a second
+- The guest's copies of the host's sharks, angels and rolling enemies are no longer removed and made again every minute
+- A guest's copy of a cable without a save id (made while the Esc menu was open) no longer removes another cable at the host when it goes
+
+## 0.2.79 — 2026-12-20
+
+Mounted cables a guest lays no longer disappear after the host's autosave, and bug reports can be sent again after updating from the menu. Still a beta for 2 players; feedback is very welcome.
+
+- Mounted cables: when the host remade its copy of a guest's mounted cable, the old copy's removal was sent back and took the guest's own cable; it is no longer sent
+- coopnet: after an update's restart the old coopnet could quit just after the game started, and none ran for the session ("no answer from coopnet"); the mod now starts it again when its heartbeat is gone for 30 s
+
+## 0.2.78 — 2026-12-20
+
+The Multiplayer button opens with a controller, joining a host with the same mods no longer asks to install them, and the bug report box no longer closes on the letter p. Still a beta for 2 players; feedback is very welcome.
+
+- Controller: pressing A on Multiplayer opened the game's hidden Developer maps dialog instead; that dialog is now closed and the Multiplayer window opened
+- Mod sync: on the title screen the guest compared before it had its own mod list, so every host mod looked missing; it now waits for its own list
+- Bug report box: P, Backspace and Enter are blocked in all of the game's key lists while the box is open, so typing them no longer closes the menu
+
+## 0.2.77 — 2026-12-20
+
+Cables no longer pop out of cable extenders the guest builds, and the DLL now keeps watch of all the classes the mod asks for, with a fix from meigrafd's fork (0.3.36). Still a beta for 2 players; feedback is very welcome.
+
+- Building: the placement preview that the game removes when a blueprint is placed is no longer sent as a removal; it took the other player's copy of the new extender, so cables plugged into it popped out
+- DLL (meigrafd): 256 watched classes instead of 32, so the last ones the mod asks for are no longer silently left out; a refused class is now logged
+
+## 0.2.76 — 2026-12-20
+
+Building a cable extender as guest no longer removes the host's extender nearby, along with all cables plugged into it. Still a beta for 2 players; feedback is very welcome.
+
+- Removal of a thing without a save id is never matched to a module or extender placed in the world
+
+## 0.2.75 — 2026-12-20
+
+Joining a host with mods you lack installs them again without "Mod sync failed", and the mouse pointer no longer stays over the game after joining. Still a beta for 2 players; feedback is very welcome.
+
+- Mod sync: a mod pack reported more than once no longer overwrites a finished install with "no pack received"
+- After the world has loaded, the game switches the mouse back to game mode if the menu's pointer is still showing
+
+## 0.2.74 — 2026-12-20
+
+Code locks, portals, map marks and signal module settings are now shared, with code from meigrafd's fork (0.3.35), and the Multiplayer button works with a controller again. Still a beta for 2 players; feedback is very welcome.
+
+- Controller: Multiplayer on the title screen can be selected and opened with A again (GitHub #18, thanks NosYaMx)
+- A door's code lock that a mission opens for one player is open for the other too, also for a player who joins later (meigrafd)
+- The map's yellow mark and the places one player has found show for both players (meigrafd)
+- Portals: addresses, favourites, names, the destination set at a console and a portal's activation are shared (meigrafd)
+- Signal modules of Update 8: a chip's program, logic gates, processors and other settings are the same in both games, and sensors show the host's reading (meigrafd)
+- Cables: short cables and cables with one end already in are plugged in the game's own way for the other player (meigrafd)
+- A mission step done by the other player that stays open in your list shows a short note on screen
+- The guest's inventory file is kept as a backup once per world (.bak1 to .bak5 in io/main) (meigrafd)
+- The C++ part is updated to meigrafd's 0.3.35
+
+## 0.2.73 — 2026-12-20
+
+Opening Multiplayer now asks whether to install a new version, and the game starts again by itself after updating. Still a beta for 2 players; feedback is very welcome.
+
+- Multiplayer checks for a new version each time it opens. If there is one, you are asked: Yes downloads it, closes the game, installs and starts the game again; Not now keeps your version and does not ask again for that one (the Update button stays on Host and Join)
+- After updating, the game no longer fails to start with Steam's "game already running": the installer waits until the game has fully closed
+
+## 0.2.72 — 2026-12-20
+
+The barge turns again when a jet ski or gyrocopter is tied to it with a mooring line. Still a beta for 2 players; feedback is very welcome.
+
+- A mooring line between the barge and another vehicle (jet ski, gyrocopter, another boat) no longer counts as mooring the barge at a quay. Before, the mod calmed the barge as if moored and it would not turn until the jet ski was removed (reported by Zanek)
+
+## 0.2.71 — 2026-12-20
+
+The other player's name now shows above their head, also through walls, and can be turned off in Multiplayer options. Still a beta for 2 players; feedback is very welcome.
+
+- The other player's name (the one chosen in Host or Join) shows above their head, through walls and at any distance: black by day, white at night
+- New setting Player names on/off in Multiplayer options and the Esc menu. Each player chooses for themselves, also the guest while playing
+- The Esc menu's Multiplayer options show only the settings (no host mod list)
+- A crash while the game is closing (for example when quitting for an update) no longer asks for a bug report
+- A bug report after a crash also includes earlier runs that never reached us
+
+## 0.2.70 — 2026-12-20
+
+The Mods tab in the Multiplayer window now shows each mod's version and web address. Still a beta for 2 players; feedback is very welcome.
+
+- Multiplayer > Mods: hover a mod to see its version and its GitHub or Nexus page on the right, when the mod's readme, changelog or script names one. UE4SS's own mods link to the UE4SS page
+
+## 0.2.69 — 2026-12-20
+
+Short cables connected by the guest now plug in at both ends for the host, and elevators and light switches stay in sync. Still a beta for 2 players; feedback is very welcome.
+
+- Cables: a short cable player 2 connects at both ends (for example between two modules close together) is shortened to fit on player 1's side and plugged into both sockets, instead of lying in a heap
+- Elevators and light switches: pressing Up/Down or flipping a light switch as player 2 now reaches player 1 every time
+- Multiplayer window: buttons on the left, the right half explains the button under the mouse; paired buttons such as Confirm/Cancel share a row
+- Options: Check for updates shows the installed versions of Caretakers Multiplayer and UE4SS
+- Doors dragged open by hand are logged, to find a door that did not open for the other player
+
+## 0.2.68 — 2026-12-19
+
+Switching between host and guest without restarting the game now asks for a restart instead of crashing, and the Multiplayer window gets a bug report button on Host and Join. Still a beta for 2 players; feedback is very welcome.
+
+- Host and guest roles can no longer be swapped in the same game run: the game asks for a restart instead of crashing a second after joining
+- Multiplayer window: bug report button on Host and Join, and each button explained in a column on its left
+- No more "mods differ" warning for UE4SS's own mods or mods.txt lines without a mod folder
+- Linux: the update button no longer offers the version that is already installed after updating with the launcher over a manual zip
+
+## 0.2.67 — 2026-12-17
+
+Fixes a guest crash about a minute after joining a host with mods the guest does not have. Still a beta for 2 players; feedback is very welcome.
+
+- The host no longer sends the world a second time when the mod question times out; the guest reloaded it mid-play and crashed
+
+## 0.2.66 — 2026-12-17
+
+Made for the game's Update 8: modules that break now break for both players, loose things no longer vanish for the other player, and cables connect without crashes, with parts contributed by meigrafd. Still a beta for 2 players; feedback is very welcome.
+
+- Update 8: cables are connected without the game function that Update 8 removed, and the crash when the other player's cable was plugged in is fixed (thanks to meigrafd)
+- Update 8 clears loose things without a save id near the player in bursts; these no longer remove the other player's scrap, crates and junk
+- A module that breaks for one player (e.g. the boat's diesel engine) now breaks for the other too; repairs already followed
+- Placed objects in Update 8 are synced with meigrafd's new code, with end-of-play hooks in the C++ part
+- Loose items without a save id can be carried and are seen by the other player, without doubles
+- Things set down very far from the other player wait frozen until that player comes near instead of falling through unloaded ground
+- Doors and switches changed far from the other player are set when the other player arrives
+- Cables that come loose when the boat unloads far from a player are no longer sent
+- The other player's weapon is held forward and aims where they look, instead of pointing down
+- Muzzle flash at the other player's weapon for every shot
+- The other player's figure is put back if something moves it while it stands still
+- Clicks in the Multiplayer window count when the cursor just left the button (two games on one computer)
+- Fixed an error in the log when the Multiplayer window opened
+
+## 0.2.65 — 2026-12-17
+
+Things one player changes now reach the other even where the other's game had nothing loaded, sea mines explode for both, and the Multiplayer button no longer opens "Developer maps". Still a beta for 2 players; feedback is very welcome.
+
+- Scrapped, dismantled or picked-up things stay gone for the other player, also where they were far away or on another level: what is not found waits until that place loads, and the host keeps it with the world
+- Loose items without a save id (barrels, bollards, scrap) are matched within 15 m, as they settle differently in the two games
+- Items carried far away and machines switched far away are set the same when the other player arrives
+- A sea mine shot by one player explodes for the other too, also when shot from far off
+- Dropped anchors sink for the player who is not driving (they hung under the spools)
+- A mooring line laid right after the lines were taken out is seen by the other player
+- A gyrocopter or other vehicle parked on the boat rides along when the other player drives, and is no longer lost for both
+- A cable into an extender the other player takes apart no longer grows longer
+- Multiplayer on the title screen opens the Multiplayer window instead of the game's hidden "Developer maps"
+
+## 0.2.64 — 2026-12-16
+
+Fixes game crashes when laying cables, and the Linux AppImage now starts on minimal systems. Still a beta for 2 players; feedback is very welcome.
+
+- No more crash a second or two after a cable is plugged in, for the host or the guest: cables are connected the 0.2.61 way again, without the game's ConnectCable (from two in-game bug reports)
+- Linux: the AppImage carries the X11 keyboard and cursor libraries it needs, so it starts on systems without libxkbcommon-x11 (Linux launcher by WeslieDE)
+
+## 0.2.63 — 2026-12-16
+
+Fixes a host crash when the other player lays cables. Still a beta for 2 players; feedback is very welcome.
+
+- The host's game no longer crashes when player 2 lays cables or builds cable extenders: the host plugs in cable copies the 0.2.61 way again, and only player 2's game uses the game's own ConnectCable (from an in-game bug report)
+
+## 0.2.62 — 2026-12-16
+
+A big thank you to meigrafd: this release is built on ideas and code from the fork by meigrafd (github.com/meigrafd/Caretakers-Multiplayer), with a C++ part that makes the mod faster, calmer mooring with the game's own lines and several fixes. Still a beta for 2 players; feedback is very welcome.
+
+- New C++ part (dlls/main.dll, from meigrafd's fork): the engine tells the mod when objects appear and disappear, so the mod's world scans are 10-50 times faster. Without the DLL the mod works as before
+- Mooring with the game's own lines (from meigrafd's fork): a moored boat is held by its lines as in singleplayer and lies calm at the quay
+- Cables the other player plugs in are connected with the game's own ConnectCable, so both ends sit in the right sockets (from meigrafd's fork)
+- Things the other player picks up or scraps stay gone after loading (removed through the game's persistence, from meigrafd's fork)
+- Lazarus grow shelves get water and power for both (report by meigrafd)
+- Worlds over Steam transfer faster (higher Steam send rate, from meigrafd's fork)
+- coopnet is stricter with what it reads from the game and the other player, and a null-object guard turns rare engine crashes into harmless errors (from meigrafd's fork)
+
+## 0.2.61 — 2026-12-15
+
+Quest voice lines, phone calls and the world changes quests make now reach both players. Still a beta for 2 players; feedback is very welcome.
+
+- Phone calls are heard by both players: the call's voice and subtitles play for the other player too, and the ringing stops (GitHub #19)
+- Quest voice lines play for both players, once each
+- Doors and Peco locks that a quest locks or unlocks change for both players
+- Radio (uplink) towers switched on by one player are on for both, and the quest task completes for both
+- The portal at Lazarus: dialing an address opens it for both players to the same place, and closing it closes it for both
+- No more "Mods differ: only here: CoopSync" warning when one player installed with Vortex (GitHub #17)
+
+## 0.2.60 — 2026-12-15
+
+Fixes for items not syncing in places you have not visited since the last save, smaller log files, and controller support in the Multiplayer menu. Still a beta for 2 players; feedback is very welcome.
+
+- Items picked up or carried in a newly loaded area now vanish and move for the other player too. The two games can give the same item different ids there; the item's type and place now go along, so the right one is used and nothing else disappears
+- Items without a save id (common at some places) now vanish for the other player when picked up
+- The io files between the mod and coopnet are emptied while playing and stay around 1 MB (GitHub #20)
+- With a controller you can select and open Multiplayer on the title screen, and one press per button is enough in the Multiplayer window (GitHub #18, not yet tested with a real controller)
+
+## 0.2.59 — 2026-12-14
+
+Bug reports now keep the logs of your last three game runs, and this release also brings the Multiplayer window fixes from 0.2.58. Still a beta for 2 players; feedback is very welcome.
+
+- A bug report carries the logs of the three runs before the current one, so restarting a couple of times after a problem no longer loses them (idea by Vxlancity)
+- From 0.2.58: Start hosting in the Multiplayer window no longer sends you back to the title screen, and a friend joining over LAN or Tailscale gets in again (GitHub #16)
+- From 0.2.58: the Multiplayer window no longer jumps between two widths (GitHub #15)
+
+## 0.2.58 — 2026-12-14
+
+Fixes for the new Multiplayer window on the current game build. Still a beta for 2 players; feedback is very welcome.
+
+- Start hosting in the Multiplayer window no longer sends you back to the title screen after a few seconds (GitHub #16)
+- The Multiplayer window no longer jumps between two widths, so the buttons work with one click (GitHub #15)
+
+## 0.2.57 — 2026-12-13
+
+A new Multiplayer window on the title screen. Still a beta for 2 players; feedback is very welcome.
+
+- Multiplayer on the title screen now opens a window like the game's Options, with the tabs Host, Join, Options and Mods and a help text on the right for every row, in all languages
+- Host: your name, a Save button with the ten slots, Steam or LAN, the invite (Steam code or your LAN address) with a Copy button, and Start hosting
+- Join: your name, hosts and online friends in green, and one box for an IP address, Steam id or invite code (paste with Ctrl+V)
+- Options: manage saves (play, rename, move, delete, autosaves, import singleplayer), autosave interval, friends, Check for updates, bug report, and the version with the latest changelog
+
+## 0.2.56 — 2026-12-12
+
+A fix for the boat being launched into the air when something landed askew on its deck. Still a beta for 2 players; feedback is very welcome.
+
+- The host's own props that the game chose not to weld (lying askew on the deck) are no longer welded into the boat by the mod; this launched an anchored boat onto the pier. Thanks to fubsi for the detailed report and analysis (GitHub #14)
+- Props from the other player now ignore the hull before they are welded into it (GitHub #14)
+- A free-standing crate on the ground that player 1 moves with F is now in the new place for player 2 too
+
+## 0.2.55 — 2026-12-12
+
+Fixes for lag and a crash after long trips, freezing after a revive, grinder output and cables laid by player 2 on the boat. Still a beta for 2 players; feedback is very welcome.
+
+- No more lag after the host has been far from the boat (over 5 km) and comes back
+- Player 2 is no longer thrown off the boat or crashes when the host returns from far away; nothing on deck doubles or vanishes
+- Less general lag for player 2 after the host has been far away
+- After a revive in a cold place you stay warm for 5 minutes instead of freezing to death again
+- Grinder output left in the tray by one player is no longer deleted when the other player runs the machine
+- Grinders on land no longer give double output right after arriving at a new place
+- Cables laid by player 2 on the boat now have the same shape for the host, plugged into the boxes (GitHub #4)
+- Lamps and other things no longer vanish for player 2 when the host leaves a place
+
+## 0.2.54 — 2026-12-11
+
+Fixes for crates on the moored boat, junk on land, far-away egg sacks and the Surface Runner, and pak mods in the Mods menu. Still a beta for 2 players; feedback is very welcome.
+
+- A crate player 2 sets down on the moored boat no longer falls through the deck while the lines pull the boat in
+- Junk on the ground at a new place is the same for both players and no longer vanishes or doubles for player 2
+- An egg sack player 2 bursts far from player 1 stays burst for both, also after save and load
+- Mooring the barge no longer freezes the Surface Runner; it can be driven and follows for the other player
+- Multiplayer options > Mods… also lists pak mods and AssetBridge and switches them on and off (takes effect after a restart)
+- Player 2 sees the host's mods in Esc > Multiplayer options
+
+## 0.2.53 — 2026-12-10
+
+Creatures that player 2 kills far from player 1 now stay dead for both. Still a beta for 2 players; feedback is very welcome.
+
+- Far apart (over 600 m), a creature player 2 kills uses up its spawner at the host too, so after save and load it does not come back (checked at Lazarus Complex on the bench)
+- The host tells player 2 which spawners it has used up, so an older copy of the save does not respawn them
+
+## 0.2.52 — 2026-12-10
+
+Fix for things destroyed from a distance. Still a beta for 2 players; feedback is very welcome.
+
+- A camera, nest or creature that player 2 destroys 30 to 200 m away is now removed for player 1 as well; before, anything over 30 m away was treated as the world unloading and never sent
+
+## 0.2.51 — 2026-12-10
+
+Two players can now be in different places on the map. Still a beta for 2 players; feedback is very welcome.
+
+- When player 2 is far from player 1, the host loads the world around player 2 as well, so a boat sailed away and what happens there are saved with the host's world
+- Far apart, player 2 runs its own creatures, swarms and loot there; back near the host, the host's apply as before
+- Fix: loose items could make the mod lag for a long time when the world was loaded far from the host
+
+## 0.2.50 — 2026-12-09
+
+A Mods menu in Multiplayer options and a fix for a false alarm in the mod sync. Still a beta for 2 players; feedback is very welcome.
+
+- Multiplayer options > Mods…: every mod folder is listed with its version, tick the ones that should load when you host; a restart applies the choice (the host's ticked mods are what mod sync offers the guest)
+- Mod sync: after a successful install the guest no longer gets "installed but different" for every mod
+- The other player's character no longer has a fallback to the old mesh puppet (the `gammal_docka.txt` file does nothing now)
+- Texts for the new menu and the autosave "never" option are translated in all 13 languages
+
+## 0.2.49 — 2026-12-08
+
+Fixes from Vxlancity and one from last night's bug reports. Still a beta for 2 players; feedback is very welcome.
+
+- The followed boat no longer jumps several metres in one frame: a big step is taken in pieces of 150 cm, a big turn is capped, a real teleport (docking, quest change) is unchanged (Vxlancity, PR #12)
+- Dead objects answer "not alive" instead of throwing into the bug report log; boxes, gear and peer power read their mesh only when it is alive (Vxlancity, PR #11)
+- Esc menu: Enter no longer presses the focused Back button while the bug report box is open
+- The step limits of the followed boat now survive the counter reset every ten seconds (Vxlancity)
+
+## 0.2.47 — 2026-12-08
+
+Fixes from last night's bug reports. Still a beta for 2 players; feedback is very welcome.
+
+- Junk taken apart with the dismantle tool is gone for the other player too, and cannot be taken apart twice for the same materials
+- No more fan of stiff cables from a socket when a cable is laid while the other player has the Esc menu or bug report open
+- The other player's draw and holster sounds no longer play as your own
+- In the bug report box, Backspace and P no longer close the Esc menu; Escape still does
+
+## 0.2.46 — 2026-12-07
+
+Fabricator materials no longer vanish on the mirror side, and a set of silent errors is gone from the log, all contributed by Vxlancity (PR #9, #10). Still a beta for 2 players; feedback is very welcome.
+
+- When the other player queues at the fabricator, the materials it takes from the boat's storage are put back again; one unreadable entry in the fabricator's inventory list used to hide everything behind it (Vxlancity)
+- A built piece whose mount is gone is placed at its world position instead of going missing (Vxlancity)
+- Dropping junk, standing at the wheel and the other player's power level no longer leave errors in the log, and the power level keeps updating while you drive the boat (Vxlancity)
+
+## 0.2.45 — 2026-12-07
+
+Mod sync, full cable refunds and steady cables on a jumping boat, all contributed by Vxlancity (PR #8). Still a beta for 2 players; feedback is very welcome.
+
+- New: when the host has mods player 2 lacks, the Multiplayer menu asks first (which mods, how many MB, DLLs named), and on yes they are sent, installed with a backup and the game offers a restart (Vxlancity)
+- Fixed: the player who removes a cable through the other player's copy gets the whole length back, not a stub (Vxlancity)
+- Fixed: an item whose save id matched one of the host's removed items could not be thrown or moved (Vxlancity)
+- Fixed: the cables on deck no longer fly about when the boat docks or jumps at a quest change (Vxlancity)
+
+## 0.2.44 — 2026-12-07
+
+A new Multiplayer options page, plus fixes for the cable socket on the other player and crooked builds. Still a beta for 2 players; feedback is very welcome.
+
+- New: Multiplayer options in the Multiplayer menu and the Esc menu. The host picks the autosave interval (5 to 30 min) and player 2 follows it; more settings will come
+- The save guard no longer resets the game's account save, so scanned items and other account progress made in multiplayer stay
+- The cable socket on the other player sits on the chest again (it was above the head since the real character)
+- Player 2's builds snapped to the grid on the boat stand straight for the host too
+- More logging when a placed module is not sent to the other player
+
+## 0.2.43 — 2026-12-07
+
+LAN play without Steam, and a performance pass contributed by Vxlancity (PR #7). Still a beta for 2 players; feedback is very welcome.
+
+- New: when Steam is not running, the mod keeps working over LAN: the menu offers LAN hosting, the LAN list and join by IP.
+- Less work every tick: the log file stays open, the boat no longer logs every tick while driving, the level name and class lookups are read once (Vxlancity).
+- Positions and pings are handled before the other message types (Vxlancity).
+- Faster world transfer to player 2, and the game watcher no longer starts a process every 3 seconds (Vxlancity).
+- Fixed: a message with an empty field in the middle lost every field after it (Vxlancity).
+- Fixed: the mod's helper crashed at start on a broken save-guard file or a hand-copied install (Vxlancity).
+
+## 0.2.42 — 2026-12-07
+
+Fix for players losing their things when a world loads. Still a beta for 2 players; feedback is very welcome.
+
+- Fixed: when the host's world loaded with an empty backpack (for example after dying), the mod did not put the things back, because it counted the build menu's items as the player's. Backpack, weapons and gear now come back from the mod's copy.
 
 ## 0.2.41 — 2026-12-07
 

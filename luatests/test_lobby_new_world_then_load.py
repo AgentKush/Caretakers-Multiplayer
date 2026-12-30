@@ -35,7 +35,7 @@ def test_a_new_world_that_leaves_the_map_while_it_settles_does_not_end(game):
 def test_guests_follow_a_load_soon_after_a_new_world(game):
     lobby = _new_world(game)
     game.run('later(20) pump()')
-    game.write_in("save|0|world|Huset|1\n")
+    game.write_in("save|0|world|Huset|1\nsave|0|listdone\n")
     game.run('pump()')
     assert lobby.loadWorld("Huset")
     game.run('LEVEL = "Empty" pump()')

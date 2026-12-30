@@ -100,7 +100,9 @@ PC = { Pawn = PAWN }
 function PC:K2_GetComponentsByClass() return {} end
 ROLE, KEY, NAMEKEY, ORIGIN, COPYKEYS = "guest", "k1", "n1", nil, nil
 lobby = { role = function() return ROLE end, guestKey = function() return KEY end,
-    guestNameKey = function() return NAMEKEY end, home = function() return "W" end,
+    guestNameKey = function() return NAMEKEY end, worldId = function() return WORLDID or "W" end,
+    idOf = function(n) return IDS and IDS[n] or n end,
+    otherBody = function() return BODY end, ownPlayer = function() BODY = nil OWNED = true end,
     ownOrigin = function() return ORIGIN end, unnumbered = function(n) return n:match("^(.+) %(%d+%)$") end, copyNameKeys = function() return COPYKEYS end }
 props = { muteGone = function() end }
 inv = require("inv")
@@ -120,6 +122,10 @@ function writef(name, s)
 end
 function tick(dt) T = T + (dt or 1) inv.tick(T) end
 '''
+
+# A living host: without a survival component its copy is not written.
+ALIVE = """function PAWN:GetComponentByClass() return { IsDead = function() return false end,
+    GetAttributeValue = function(_, _, o) o.OutValue = 90 end, SetAttributeValue = function() end } end """
 
 IRON40 = "WeightInventory|0|/Game/Items/Iron.Iron|40|0|1|\n"
 

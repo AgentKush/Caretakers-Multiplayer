@@ -15,6 +15,7 @@ crash mid-session can be undone the next time coopnet starts.
 
 Until 0.3.30 the folders and the client copy had Swedish names (OLD_NAMES);
 what is found under an old name is moved to the new one at every start."""
+import hashlib
 import json
 import os
 import re
@@ -29,6 +30,10 @@ BACKUPS = ".backups"
 # new name -> the name until 0.3.30
 OLD_NAMES = {VAULT: ".vakt", TRASH: ".borttagna", BACKUPS: ".kopior", CLIENT + ".sav": "_klient.sav"}
 STORE = "CoopWorlds"
+# Upstream 0.2.93 to 0.2.99: which worlds hold the character of the host they were copied
+# from, and its folder for a copy on its way. Read (other_bodies), never written or moved.
+INDEX = "varldar.json"
+INCOMING = ".kopia"
 # The mod's periodic saves: Auto-<world>-<yyyymmdd>-<hhmmss> (lobby.lua).
 AUTO = re.compile(r"Auto-.+-\d{8}-\d{6}$")
 # The game's account save (VoyageAccountSave) is not a world: it holds what follows
@@ -78,6 +83,7 @@ class Saves:
         self.store = store_dir or os.path.join(saved, STORE)
         self.vault = os.path.join(self.store, VAULT)
         self.in_session = False
+        self._hashes = {}
         os.makedirs(self.store, exist_ok=True)
         # The guard's copy lived in Coop/ before the worlds moved out.
         for name in (VAULT, OLD_NAMES[VAULT]):
@@ -127,6 +133,55 @@ class Saves:
                 except OSError:
                     continue
         return sorted(out, key=lambda w: -w[1])
+
+    def _hash(self, path):
+        """As upstream's worlds.py takes it; read again only when the file has changed."""
+        st = os.stat(path)
+        key = (st.st_size, st.st_mtime_ns)
+        if self._hashes.get(path, (None,))[0] != key:
+            h = hashlib.sha1()
+            with open(path, "rb") as f:
+                for part in iter(lambda: f.read(1 << 20), b""):
+                    h.update(part)
+            self._hashes[path] = (key, h.hexdigest()[:12])
+        return self._hashes[path][1]
+
+    def other_bodies(self):
+        """Save name -> "id/id...", for the saves whose character is another player's:
+        upstream 0.2.93 to 0.2.99 filed the host's own save as the guest's world and
+        listed it in varldar.json. The ids are the world's and those it came from, by
+        which that version named this player's own things (person_<id>.txt). Only a file
+        that is still one of those the list knows: a world saved or put there since is
+        this player's own."""
+        d = None
+        # A session of an earlier build moved it in with the worlds.
+        for folder in (self.store, self.coop):
+            try:
+                with open(os.path.join(folder, INDEX), encoding="utf-8") as f:
+                    d = json.load(f)
+                break
+            except (OSError, ValueError):
+                continue
+        if not (isinstance(d, dict) and isinstance(d.get("others"), list) and isinstance(d.get("worlds"), dict)):
+            return {}
+        others = {n.lower() for n in d["others"] if isinstance(n, str)}
+        known = {k.lower(): w for k, w in d["worlds"].items() if isinstance(w, dict)}
+        out = {}
+        for name, _ in self.worlds():
+            m = AUTO.match(name)
+            w = known.get((name[5:-16] if m else name).lower())
+            if name.lower() not in others or w is None:
+                continue
+            above, history = w.get("from"), w.get("history")
+            ids = [i for i in [w.get("id")] + (above if isinstance(above, list) else [])
+                   if isinstance(i, str) and re.fullmatch(r"[0-9a-f]{32}", i)]
+            try:
+                same = isinstance(history, list) and self._hash(os.path.join(self.cur(), name + ".sav")) in history
+            except OSError:
+                continue
+            if ids and same:
+                out[name] = "/".join(ids)
+        return out
 
     def sp_slots(self):
         out = []
@@ -260,7 +315,7 @@ class Saves:
                 shutil.rmtree(self.vault, ignore_errors=True)
                 raise
         # The client copy is not moved in: the guest has just received a new one.
-        _move_all(self.store, self.coop, skip=(VAULT, TRASH, BACKUPS, CLIENT + ".sav"))
+        _move_all(self.store, self.coop, skip=(VAULT, TRASH, BACKUPS, INDEX, INCOMING, CLIENT + ".sav"))
         self.in_session = True
 
     @staticmethod

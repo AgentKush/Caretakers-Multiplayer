@@ -651,13 +651,38 @@ def test_game_closed_says_goodbye_before_the_snapshot(tmp_path, monkeypatch):
         def install(self):
             calls.append("install")
     b.updater = Updater()
+    monkeypatch.setattr(coopnet, "release_dir", lambda h: calls.append(f"release {h}"))
     alive = os.path.join(b.io_dir, "coopnet.alive")
     with open(alive, "w") as f:
         f.write("1")
-    coopnet.game_closed(b, 0)
+    coopnet.game_closed(b, 0, 7)
     assert not os.path.exists(alive)        # the next game starts its own coopnet
-    assert calls == ["goodbye", "snapshot", "recover", "wait", "install"]
+    # Once the saves are back and before the upload: it is free for that coopnet.
+    assert calls == ["goodbye", "snapshot", "recover", "release 7", "wait", "install"]
     b.link.sock.close()
+
+
+def test_no_update_is_installed_into_a_game_started_again(tmp_path, monkeypatch):
+    """The setup closes whatever uses its files: the game started during the upload."""
+    import report
+    d = tmp_path / "g"
+    d.mkdir()
+    b = coopnet.Bridge(str(d), coopnet.UdpLink(47104), str(tmp_path / "save"))
+    monkeypatch.setattr(report, "snapshot", lambda *a, **k: {"crashed": False})
+    monkeypatch.setattr(b.saves, "recover_leftover", lambda: [])
+    claims, calls = [], []
+    monkeypatch.setattr(b.reporter, "wait", lambda t: claims.append(coopnet.claim_dir(b.io_dir)))
+
+    class Updater:
+        def install(self):
+            calls.append("install")
+    b.updater = Updater()
+    try:
+        coopnet.game_closed(b, 0, coopnet.claim_dir(b.io_dir))
+        assert claims[0] and calls == []
+    finally:
+        coopnet.release_dir(claims[0])
+        b.link.sock.close()
 
 
 def _guard_bridge(tmp_path, port, peer=None):

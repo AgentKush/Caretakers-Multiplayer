@@ -1909,6 +1909,7 @@ function CS.readCable(c, path, p, last)
     if okK and okA then
         -- The game has plugged in what the save had (NP.gamePlugs).
         if not NP.gameDone[path] and not require("cableload").owes(c) and not NP.building(key, c) then NP.gameDone[path] = true end
+        NP.LOST.see(path, key, c, a, b)
         last = last or {}
         last.key, last.a, last.b, last.st, last.pass, last.fullAt = key, a, b, nil, p.no, p.no
         CS.last[path] = last
@@ -2261,6 +2262,7 @@ function CS.hear()
             -- A cable the world loads again has the path it had before: what
             -- was known of the one before is not this one's.
             CS.last[path], CS.fp[path], NP.gameDone[path], CS.born[path] = nil, nil, nil, true
+            NP.LOST.made(path)
             -- Not a copy this game has just made (NP.madeCopy).
             if NP.madeCopy[path] then NP.madeCopy[path], CS.born[path] = nil, nil end
         end
@@ -2978,8 +2980,10 @@ function NP.REG.step()
             local l = a:K2_GetActorLocation()
             local mobile = false
             pcall(function()
-                local p = a.RootComponent:GetAttachParent()
-                mobile = p ~= nil and p:IsValid()
+                -- An owner without a root: asked for its parent, that is an error line in the log.
+                local root = a.RootComponent
+                local p = require("alive").of(root) and root:GetAttachParent()
+                mobile = require("alive").of(p)
             end)
             if not e then
                 e = { path = path, owner = pathOf(a), char = character ~= nil and a:IsA(character) or false,
@@ -3357,6 +3361,15 @@ local function resetModuleStates()
 end
 resetModuleStates()
 
+-- A fabricator goes between standby (1) and on (2) by itself for every piece,
+-- and every game prints the queue on its own copy. Told to the others and set
+-- there in the middle of one, the copy stopped for good with the rest still in
+-- it (upstream bench 2026-12-24: 5 of 10). So of a fabricator only off and not
+-- off is told or done. a: the module's actor.
+function MS.ownChoice(a, was, st)
+    return was ~= 0 and st ~= 0 and was ~= st and a:GetClass():GetFName():ToString():find("Fabricator", 1, true) ~= nil
+end
+
 local function listModuleStates()
     local R = NP.REG
     if not MS.li then
@@ -3444,6 +3457,7 @@ local function pollModuleStates()
             -- e.g. carried off; the other games still have the wire state).
             if was == nil and not w then was = MS.wire[e.key] end
             if was == nil or was == st then return end
+            if MS.ownChoice(m:GetOwner(), was, st) then return end
             -- Being removed (see MS.GONE_SECONDS): by another player's word,
             -- or by this player (the actor is on its way out; two calls,
             -- only for a state that changed).
@@ -3501,8 +3515,10 @@ local function handleModuleState(msg)
         NP.wishMiss("mstate", key, msg)
         return
     end
+    local cur = m:GetDesiredModuleState()
     MS.seen[key], MS.wire[key] = st, st
-    if m:GetDesiredModuleState() == st then return end
+    if cur == st then return end
+    if MS.ownChoice(a, cur, st) then MS.seen[key] = cur return end
     m:SetDesiredModuleState(st)
     log.debug("machine %s set to mode %d (now %s)", key, st, tostring(m:GetDesiredModuleState()))
 end
@@ -5014,6 +5030,183 @@ function NP.gamePlugs(key, c, a, b)
     return true
 end
 
+-- An end the save has in a socket and the game left out when it loaded: its
+-- socket came later than the cable, or stood farther off than the cable is long.
+-- The game tries once, so the end lay loose after every load and the machine
+-- behind it had no power (upstream 0.2.99). One the game leaves out because it
+-- does not fit stays out (an electric cable the save has on a steam turbine's
+-- steam outlet, 2026-12-30). The host plugs it in, when the game is done with its own,
+-- and tells everybody; with each game doing it, up to eight would.
+-- Never an end a player pulled out: it keeps the socket's number until the
+-- world is saved. So only a cable never seen with both ends in, whose end that
+-- is in has stayed in, and whose plugs nobody has changed (NP.ver).
+-- EVERY: s between two looks for the sockets (a walk over all of them), TRIES:
+-- looks with a player within REACH cm of the cable. One is plugged in at a
+-- time, PLUG_GAP s apart.
+-- wait: cable path -> { key, side = the end that is out, id, module = its socket
+-- in the save, n = looks, why = what kept it out }. had: cable
+-- path -> the ends seen in, or true: no longer the game's doing.
+NP.LOST = { EVERY = 5, TRIES = 12, REACH = 10000, wait = {}, had = {}, queue = {}, lookAt = -100, plugAt = -100 }
+
+-- A cable just read (CS.readCable).
+function NP.LOST.see(path, key, c, a, b)
+    local L = NP.LOST
+    local had = L.had[path]
+    if had == true then return end
+    if (a ~= "-" and b ~= "-") or (had and (had.a and a == "-" or had.b and b == "-")) then
+        L.had[path], L.wait[path] = true, nil
+        return
+    end
+    L.had[path] = { a = a ~= "-", b = b ~= "-" }
+    if a == b or L.wait[path] or key:sub(1, 1) ~= "i" or NP.levelKey(key) or NP.gameDone[path] then return end
+    local side = a == "-" and "A" or "B"
+    -- Noted now: a save before the end is in (a guest who joins at once) writes
+    -- it down as loose, with the number 0.
+    local id, module = c["SocketID" .. side] or 0, c["ModuleID" .. side]
+    if id == 0 or c.bMooringCable == true
+        or not require("cableload").owes(c) or NP.isCopy(c) then return end
+    L.wait[path] = { key = key, n = 0, side = side, id = id, module = module }
+    if log.debugOn then log.debug("cable %s (%s): in a socket in the save, one end out (%s|%s)", key, className(c), a, b) end
+end
+-- The world made the cable at path anew: its ends are the game's again.
+function NP.LOST.made(path)
+    local L = NP.LOST
+    L.wait[path] = nil
+    if L.had[path] ~= true then L.had[path] = nil end
+end
+
+-- The cable and its plugs when it may be plugged in now, else nil. One that is
+-- a player's by now is no longer waited for.
+function NP.LOST.ready(path, e)
+    local L, key = NP.LOST, e.key
+    local c = resolve(key)
+    if not (c and c:IsValid()) or pathOf(c) ~= path then return nil end
+    local a, b = plugsOf(c)
+    local v = NP.ver[key]
+    if (a == "-") == (b == "-") or (a == "-") ~= (e.side == "A") or (v and v.n > 0) or select(2, pcall(NP.grabbing, c)) == true
+        or follow[key] or (looseInfo[key] and looseInfo[key].held) then
+        L.wait[path], L.had[path] = nil, true
+        return nil
+    end
+    -- Its ends are the world's or another player's at the moment.
+    if NP.back[key] or NP.unloadedOut[key] or NP.wanted[key] or limited[key] or retries[key]
+        or c:GetGameTimeSinceCreation() < CFG.PLUG_WAIT then return nil end
+    for _, p in ipairs(NP.centres()) do
+        for _, sphere in ipairs({ c.SphereA, c.SphereB }) do
+            local l = sphere:K2_GetComponentLocation()
+            if (p.X - l.X) ^ 2 + (p.Y - l.Y) ^ 2 + (p.Z - l.Z) ^ 2 < L.REACH ^ 2 then return c, a, b end
+        end
+    end
+    return nil
+end
+
+-- One look: the sockets of all that wait, found by the numbers the save has.
+function NP.LOST.look()
+    local L, need, any = NP.LOST, {}, false
+    for path, e in pairs(L.wait) do
+        local ok, c = pcall(L.ready, path, e)
+        if not ok and not e.failed then
+            e.failed = true
+            log.error("cable %s: the end left out when it loaded: %s", e.key, tostring(c))
+        end
+        if ok and c then
+            e.n, e.sock, e.why = e.n + 1, nil, "its socket is not here"
+            need[e.id] = need[e.id] or {}
+            table.insert(need[e.id], e)
+            L.queue[#L.queue + 1], any = path, true
+        end
+    end
+    if not any then return end
+    NP.heavy = NP.tickNo
+    local function visit(s)
+        local list = need[s.SocketId]
+        if not list or not s:IsValid() then return end
+        local module = s.ModuleOwner:Get().ModuleAddressCached
+        for _, e in ipairs(list) do
+            if not e.sock and e.module == module then e.sock = M.socketKeyOf(s) end
+        end
+    end
+    for _, s in ipairs(native.all("ModuleSocketComponent", 0x30)) do pcall(visit, s) end
+end
+
+-- Is the cable long enough for the way, or can it be made so? By hand the game
+-- pays it out up to its longest (MaxLengthBase, 20 m; MaxLength is 0 on its own
+-- cables). Plugged in much too short, the game drops it again within a second
+-- (upstream report 20261226-181523). Farther than its longest it is left as it is.
+function NP.LOST.reaches(c, dist)
+    if NP.lacks(c, dist) <= 0 then return true end
+    local max = math.max(c.MaxLength or 0, c.MaxLengthBase or 0)
+    if max > 0 and dist > max then
+        return false, string.format("its socket is %.1f m away, the cable gets %.1f m long at most", dist / 100, max / 100)
+    end
+    if max > 0 then c:AddSegments(0, NP.lacks(c, math.min(dist * 1.1, max))) end
+    if NP.lacks(c, dist) <= 0 or dist <= (c.Cable.CableLength or 0) * 1.5 + 200 then return true end
+    return false, string.format("too short for the %.1f m to its socket", dist / 100)
+end
+
+-- The cable as it is now, for the sweep and a pass under way: no change of a
+-- player's that is still to be told.
+function NP.LOST.known(path, key, c, a, b)
+    local st = a .. "|" .. b .. "|" .. math.floor((c.Cable.CableLength or 0) / 50)
+    if cableStates then cableStates[key] = st end
+    if pass then pass.states[key] = st end
+    if CS.dirty then CS.dirty[path] = true end
+end
+
+-- Plugs the end in; false and why when it cannot be.
+function NP.LOST.plug(path, e, c, a, b)
+    local L, key = NP.LOST, e.key
+    local wa, wb = a == "-" and e.sock or a, b == "-" and e.sock or b
+    local holds, free = findSocket(a == "-" and b or a), findSocket(e.sock)
+    if not (holds and holds:IsValid() and free and free:IsValid()) then return false, "its socket is not here" end
+    -- Before it is made longer.
+    if free:IsSocketConnectedOrHasCable() == true then return false, "its socket is taken" end
+    if holds:IsValidConnection(free) ~= true then return false, "its sockets do not fit" end
+    local dist = NP.span(wa, wb)
+    if not dist then return false, "its socket is not here" end
+    local ok, why = L.reaches(c, dist)
+    if not ok then return false, why end
+    if not NP.plugLoose(c, wa, wb, a, b) then
+        L.known(path, key, c, a, b)
+        return false, "the game did not take it"
+    end
+    L.wait[path], L.had[path], NP.gameDone[path] = nil, true, true
+    settling[key] = nil
+    L.known(path, key, c, wa, wb)
+    log("cable %s: the end the game left out when it loaded is plugged in (%s)", key, e.sock)
+    sendCable(key, c, wa, wb)
+    return true
+end
+
+function NP.LOST.step()
+    local L, t = NP.LOST, now()
+    if not isHost or next(L.wait) == nil then return end
+    if t - L.plugAt < CFG.PLUG_GAP or not require("cableload").ready() then return end
+    if #L.queue == 0 then
+        if t - L.lookAt < L.EVERY or not NP.slots.take("lost cables") then return end
+        L.lookAt = t
+        L.look()
+    end
+    -- The first of them that can go in; the next one after the gap.
+    while #L.queue > 0 do
+        local path = table.remove(L.queue, 1)
+        local e, tried = L.wait[path], false
+        if e and e.sock then
+            local okR, c, a, b = pcall(L.ready, path, e)
+            if okR and c then
+                tried = true
+                local ok, res, why = pcall(L.plug, path, e, c, a, b)
+                if not ok then e.why = tostring(res) elseif not res then e.why = why end
+            end
+        end
+        if e and L.wait[path] == e and e.n >= L.TRIES and (tried or not e.sock) then
+            L.wait[path], L.had[path] = nil, true
+            log("cable %s: the end the game left out when it loaded stays out: %s", e.key, e.why)
+        end
+        if tried then L.plugAt = t return end
+    end
+end
+
 -- Has this game's world a cable of this name, loaded or not?
 function NP.savedHere(key)
     return key:sub(1, 1) == "i" and props.savedHere ~= nil and props.savedHere(key:sub(2)) == true
@@ -5811,9 +6004,10 @@ NP.WISH_CHECK = {
         return sw:IsOn() == (e.msgs[1][4] == "1")
     end,
     mstate = function(e)
-        local _, m = NP.moduleOf(e.key)
+        local a, m = NP.moduleOf(e.key)
         if not (m and m:IsValid()) then return nil end
-        return m:GetDesiredModuleState() == tonumber(e.msgs[1][4])
+        local cur, st = m:GetDesiredModuleState(), tonumber(e.msgs[1][4])
+        return cur == st or MS.ownChoice(a, cur, st)
     end,
     cdir = function(e)
         local c = resolve(e.key)
@@ -6989,7 +7183,7 @@ function M.tick()
     if now() - FZ.followAt > 0.2 then FZ.followEnds() end
     local okM, errM = part("mooring copies", keepMooringCopies)
     if not okM then log.error("cable error: %s", tostring(errM)) end
-    for _, f in ipairs({ NP.outStep, NP.fallStep }) do
+    for _, f in ipairs({ NP.outStep, NP.fallStep, NP.LOST.step }) do
         local okO, errO = part("cables put back", f)
         if not okO then log.error("cable error: %s", tostring(errO)) end
     end
@@ -7075,15 +7269,17 @@ function M.handle(msg)
         local changed = 0
         for key, st in (msg[3] or ""):gmatch("([^;=]+)=([%d%-]+)") do
             pcall(function()
-                local _, m = NP.moduleOf(key)
+                local a, m = NP.moduleOf(key)
                 -- Not loaded here: set when it comes (audit #5).
                 if not (m and m:IsValid()) then
                     NP.wishMiss("mstate", key, { "mstate", msg[2], key, st, from = msg.from })
                     return
                 end
                 NP.wishDrop("mstate", key)
+                local cur = m:GetDesiredModuleState()
                 MS.seen[key], MS.wire[key] = tonumber(st), tonumber(st)
-                if m:GetDesiredModuleState() ~= tonumber(st) then
+                if MS.ownChoice(a, cur, tonumber(st)) then MS.seen[key] = cur return end
+                if cur ~= tonumber(st) then
                     m:SetDesiredModuleState(tonumber(st))
                     changed = changed + 1
                 end
@@ -7158,6 +7354,7 @@ function M.reset()
     STABLE.missAt, STABLE.cursor, STABLE.num = {}, {}, {}
     goneEarly, consumedOf, looseInfo, retries, dirStates = {}, {}, {}, {}, {}
     NP.gameDone, NP.waitLogged, NP.plugAt = {}, {}, -100
+    NP.LOST.wait, NP.LOST.had, NP.LOST.queue, NP.LOST.lookAt, NP.LOST.plugAt = {}, {}, {}, -100, -100
     spawnLog, skippedMooring, blockedEnds, deferred, limited, missingSince = {}, {}, {}, {}, {}, {}
     lastShapeRound, shapeQueue, shapeSent, shapeWanted, shapeLast, shapeLogged, shapeBuilt, shapeSkip = -100, {}, {}, {}, {}, {}, {}, {}
     snapshotWanted, worldSince, readySent = {}, nil, false

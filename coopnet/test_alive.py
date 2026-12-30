@@ -1,8 +1,11 @@
 """game_gone: the game is watched through the handle coopnet holds, not a
 tasklist subprocess every 3 s (it held the loop up 75-130 ms)."""
 import argparse
+import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -105,3 +108,102 @@ def test_the_game_of_the_shared_memory_is_watched_not_the_first_found(monkeypatc
 def test_neither_watches_nothing(monkeypatch):
     monkeypatch.setattr(coopnet, "game_running", _no_tasklist)
     assert coopnet.game_gone(argparse.Namespace(gamepid=None, watchgame=False), None) is False
+
+
+def test_the_sign_of_life_is_never_read_empty(tmp_path):
+    """Opened with "w" it was empty for a moment: the mod took coopnet for dead and
+    started another."""
+    path = tmp_path / "coopnet.alive"
+    path.write_text("1")                   # shorter, from an older version
+    coopnet.write_pulse(path)
+    stop, seen = threading.Event(), set()
+
+    def read():
+        while not stop.is_set():
+            seen.add(len(path.read_bytes()))
+    t = threading.Thread(target=read)
+    t.start()
+    try:
+        end = time.monotonic() + 1
+        while time.monotonic() < end:
+            coopnet.write_pulse(path)
+    finally:
+        stop.set()
+        t.join()
+    assert seen == {10}
+    assert abs(int(path.read_text()) - time.time()) < 5
+
+
+def test_one_coopnet_per_io_folder(tmp_path):
+    a, b = str(tmp_path / "main"), str(tmp_path / "p2")
+    first = coopnet.claim_dir(a)
+    assert first
+    assert coopnet.claim_dir(a.upper() + os.sep) is None
+    other = coopnet.claim_dir(b)           # split screen, the bench: a folder each
+    assert other
+    coopnet.release_dir(first)
+    again = coopnet.claim_dir(a)
+    assert again
+    for h in (again, other):
+        coopnet.release_dir(h)
+
+
+def _args(tmp_path, **kw):
+    return argparse.Namespace(**{"dir": str(tmp_path), "gamepid": None, "watchgame": True, **kw})
+
+
+def test_a_second_coopnet_for_the_same_game_gives_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(coopnet, "game_running", lambda: True)
+    held = coopnet.claim_dir(str(tmp_path))
+    try:
+        assert coopnet.wait_for_dir(_args(tmp_path), wait=0.5) is None
+    finally:
+        coopnet.release_dir(held)
+
+
+def test_a_game_started_again_gets_its_coopnet_once_the_last_one_lets_go(tmp_path, monkeypatch):
+    monkeypatch.setattr(coopnet, "game_running", lambda: True)
+    held = coopnet.claim_dir(str(tmp_path))
+    threading.Timer(0.6, coopnet.release_dir, (held,)).start()
+    claim = coopnet.wait_for_dir(_args(tmp_path), wait=10)
+    assert claim
+    coopnet.release_dir(claim)
+
+
+def test_a_waiting_coopnet_whose_game_has_ended_does_not_start(tmp_path, monkeypatch):
+    """It would save the ended session a second time, without its exit code."""
+    monkeypatch.setattr(coopnet, "game_running", lambda: False)
+    held = coopnet.claim_dir(str(tmp_path))
+    threading.Timer(0.6, coopnet.release_dir, (held,)).start()
+    assert coopnet.wait_for_dir(_args(tmp_path), wait=10) is None
+    free = coopnet.claim_dir(str(tmp_path))
+    assert free
+    coopnet.release_dir(free)
+
+
+def test_coopnet_waits_for_the_folder_before_it_writes_there(tmp_path):
+    io, saves = tmp_path / "io", tmp_path / "save"
+    io.mkdir()
+    game = _child()
+    held = coopnet.claim_dir(str(io))
+    p = subprocess.Popen([sys.executable, coopnet.__file__, "--udp", "--listen", "47177", "--dir", str(io),
+                          "--savedir", str(saves), "--gamepid", str(game.pid)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(2)
+        assert p.poll() is None and not (io / "coopnet.pid").exists()
+        coopnet.release_dir(held)
+        held = 0
+        end = time.monotonic() + 15
+        while not (io / "coopnet.alive").exists() and time.monotonic() < end:
+            time.sleep(0.1)
+        assert (io / "coopnet.pid").read_text() == str(p.pid)
+        assert len((io / "coopnet.alive").read_bytes()) == 10
+        assert coopnet.claim_dir(str(io)) is None
+        game.kill()
+        assert p.wait(20) == 0
+    finally:
+        coopnet.release_dir(held)
+        for c in (p, game):
+            c.kill()
+            c.wait()

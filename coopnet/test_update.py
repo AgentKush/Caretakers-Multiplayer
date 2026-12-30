@@ -230,3 +230,162 @@ def test_wine_deleted_zip_gives_false(tmp_path, monkeypatch):
     u, d, _ = _ready(tmp_path, monkeypatch, wine=True)
     os.remove(u.ready)
     assert u.install() is False
+
+
+def test_asked_check_answers_when_up_to_date(tmp_path):
+    u = update.Updater(mod(tmp_path), fake(release("v0.2.5")))
+    u.command(["check"])
+    assert events(u) == ["update|0|latest|0.2.5"]
+
+
+def test_asked_check_without_ini_says_unavailable(tmp_path):
+    u = update.Updater(mod(tmp_path, version=None), lambda *a, **k: None)
+    u.command(["check"])
+    assert events(u) == ["update|0|unavailable"]
+
+
+def test_old_ini_loses_to_newer_release_lua(tmp_path):
+    d = mod(tmp_path)
+    (d / "Scripts").mkdir()
+    (d / "Scripts" / "release.lua").write_text('return "0.2.67"\n')
+    u = update.Updater(d, fake(release("v0.2.67")), wine=True)
+    assert u.version == (0, 2, 67)
+    u.check()
+    assert events(u) == []
+
+
+def channels(stable, nightly=None, data=SETUP):
+    """Answers per repo; without a nightly release GitHub says 404."""
+    def fetch(url, dest=None, progress=None):
+        if dest is not None:
+            return fake(None, data)(url, dest, progress)
+        if url == update.RELEASES["nightly"]:
+            if not nightly:
+                raise OSError("404")
+            return json.dumps(release(nightly)).encode()
+        return json.dumps(release(stable)).encode()
+    return fetch
+
+
+def test_nightly_order():
+    names = ["0.2.98", "0.2.97", "0.2.98-n10", "0.2.98-n2", "0.2.99-n1"]
+    ordered = sorted(map(update.parse_version, names), key=update.order)
+    assert [update.show(v) for v in ordered] == ["0.2.97", "0.2.98-n2", "0.2.98-n10", "0.2.98", "0.2.99-n1"]
+    assert update.parse_version("0.2.98-beta") is None
+
+
+def test_stable_player_is_not_offered_a_nightly(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel"])
+    u.check()
+    assert events(u) == ["update|0|channel|stable"]
+
+
+def test_choosing_nightly_offers_it_and_is_remembered(tmp_path):
+    d = mod(tmp_path, "0.2.97")
+    u = update.Updater(d, channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel", "nightly"])
+    assert sorted(events(u)) == ["update|0|available|0.2.98-n1", "update|0|channel|nightly"]
+    u.command(["get"])
+    assert events(u)[-1] == "update|0|ready|0.2.98-n1"
+    assert update.Updater(d, channels("v0.2.97")).channel == "nightly"
+
+
+def test_nightly_player_gets_the_stable_that_follows(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.98-n4"), channels("v0.2.98", "v0.2.98-n4"))
+    assert u.channel == "nightly"
+    u.check()
+    assert events(u) == ["update|0|available|0.2.98"]
+
+
+def test_back_to_stable_offers_the_older_version(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.98-n4"), channels("v0.2.97", "v0.2.98-n4"))
+    u.command(["channel", "stable"])
+    assert "update|0|available|0.2.97" in events(u)
+
+
+def test_no_nightly_released_yet(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97"))
+    u.command(["channel", "nightly"])
+    assert sorted(events(u)) == ["update|0|channel|nightly", "update|0|latest|0.2.97"]
+
+
+def test_switching_channel_drops_the_downloaded_installer(tmp_path):
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel", "nightly"])
+    events(u)
+    u.command(["get"])
+    events(u)
+    u.command(["channel", "stable"])
+    events(u)
+    assert u.ready is None and u.ready_sha is None and not u.install()
+
+
+def test_unknown_channel_is_ignored(tmp_path):
+    d = mod(tmp_path)
+    u = update.Updater(d, channels("v0.2.5"))
+    u.command(["channel", "../x"])
+    assert events(u) == ["update|0|channel|stable"] and not (d / update.CHANNEL_FILE).exists()
+
+
+def test_nightly_release_lua_is_read_under_wine(tmp_path):
+    d = mod(tmp_path, version=None)
+    (d / "Scripts").mkdir()
+    (d / "Scripts" / "release.lua").write_text('return "0.2.98-n2"\n')
+    assert update.Updater(d, channels("v0.2.97"), wine=True).version == (0, 2, 98, 2)
+
+
+def test_a_manual_zip_updated_by_the_appimage_is_not_offered_what_it_has(tmp_path):
+    d = mod(tmp_path, "0.2.57")
+    (d / "Scripts").mkdir()
+    (d / "Scripts" / "release.lua").write_text('return "0.3.37"\n')
+    u = update.Updater(d, fake(wine_release("v0.3.37", b"zip")), wine=True)
+    assert u.version == (0, 3, 37)
+    u.check()
+    assert events(u) == []
+
+
+def test_an_older_release_over_a_nightly_is_known_as_what_it_is(tmp_path):
+    """The AppImage puts the stable release over a nightly and leaves update.ini."""
+    d = mod(tmp_path, "0.3.38-n4")
+    (d / "Scripts").mkdir()
+    (d / "Scripts" / "release.lua").write_text('return "0.3.37"\n')
+    (d / update.CHANNEL_FILE).write_text("stable\n")
+    u = update.Updater(d, fake(wine_release("v0.3.37", b"zip")), wine=True)
+    assert u.version == (0, 3, 37)
+    u.check()
+    assert events(u) == []
+
+
+def test_unreadable_version_and_channel_files_do_not_stop_the_start(tmp_path):
+    d = mod(tmp_path)
+    (d / "Scripts").mkdir()
+    (d / "Scripts" / "release.lua").write_bytes(b"\xff\xfe\x00")
+    (d / update.CHANNEL_FILE).write_bytes(b"\xff\xfen\x00")
+    u = update.Updater(d, fake(release("v0.2.5")))
+    assert u.version == (0, 2, 5) and u.channel == "stable"
+
+
+def test_a_channel_switched_during_the_download_is_not_installed(tmp_path, monkeypatch):
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    u = update.Updater(mod(tmp_path, "0.2.97"), channels("v0.2.97", "v0.2.98-n1"))
+    u.command(["channel", "nightly"])
+    events(u)
+    fetch = u.fetch
+
+    def switching(url, dest=None, progress=None):
+        if dest is not None:
+            u.set_channel("stable")
+        return fetch(url, dest, progress)
+    u.fetch = switching
+    u.command(["get"])
+    ev = events(u)
+    assert not [e for e in ev if "|ready|" in e] and ev[-1] == "update|0|latest|0.2.97"
+    assert u.ready is None and u.ready_sha is None
+
+
+def test_the_addresses_are_this_repos():
+    assert update.RELEASES == {
+        "stable": "https://api.github.com/repos/Bemno/Caretakers-Multiplayer/releases/latest",
+        "nightly": "https://api.github.com/repos/Bemno/Caretakers-Multiplayer-nightly/releases/latest"}
