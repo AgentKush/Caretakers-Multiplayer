@@ -389,6 +389,9 @@ local function deathHud()
     end
 end
 
+-- For the chat (chat.lua): its line closes when the death screen comes.
+function M.screenOpen() return deathHud() ~= nil end
+
 local function respawn(where)
     local p = pawn()
     if not p then return end

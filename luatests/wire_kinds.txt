@@ -27,6 +27,7 @@ recv cdoor
 recv cflow
 recv charge
 recv chargeback
+recv chat
 recv colour
 recv comm
 recv commall
@@ -222,6 +223,7 @@ send cdoor
 send cflow
 send charge
 send chargeback
+send chat
 send colour
 send comm
 send commall

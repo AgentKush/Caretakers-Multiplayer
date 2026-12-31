@@ -60,7 +60,8 @@ end
 local menuPath, lastMenuSearch = nil, -100
 local MENU_SEARCH_GAP = 0.25
 
-local function findMenu()
+-- sure: searched now, whenever the last search was.
+local function findMenu(sure)
     if menuPath then
         local m = StaticFindObject(menuPath)
         if m and m:IsValid() then
@@ -70,7 +71,7 @@ local function findMenu()
             menuPath = nil
         end
     end
-    if os.clock() - lastMenuSearch < MENU_SEARCH_GAP then return nil end
+    if not sure and os.clock() - lastMenuSearch < MENU_SEARCH_GAP then return nil end
     lastMenuSearch = os.clock()
     local ok, found = pcall(FindObjects, 0, "BP_VoyageInGameMenu_C", "", 0, RF_CLASS_DEFAULT, true)
     if ok and found and #found > 0 and not M.reported then
@@ -451,6 +452,37 @@ local function keepWorldRunning(menu)
 end
 
 M.keepWorldRunning = keepWorldRunning   -- tests
+
+-- Is the Esc menu up, or what it opens in its own place (the Multiplayer
+-- window, Options)? As it is now and also without a role, unlike isOpen().
+-- chat.lua asks several times a second: the search for Options has its gap.
+local optSeen = { at = -100, up = false }
+function M.escUp()
+    if mpwindow.isOpen() or findMenu() then return true end
+    if os.clock() - optSeen.at >= OPTIONS_GAP then
+        optSeen.at, optSeen.up = os.clock(), optionsOpen()
+    end
+    return optSeen.up
+end
+
+-- The Esc menu and the game's dialogs on the screen now, address -> true, as
+-- it is this moment and also without a role. For chat.lua, whose open line
+-- shows the mouse pointer itself and so cannot see by it that one came.
+function M.screens()
+    local up = {}
+    local menu = findMenu(true)      -- chat.lua keeps its own time between two
+    if menu then up[menu:GetAddress()] = true end
+    -- The overlay is the frame of the inventory, skills, build and the other
+    -- pages (read in the game 2026-12-31: BP_VoyageOverlayMenuWidget_C).
+    for _, class in ipairs({ "VoyageBaseDialogWidget", "VoyageOverlayMenuWidget" }) do
+        local ok, found = pcall(FindObjects, 0, class, "", 0, RF_CLASS_DEFAULT, false)
+        for _, d in ipairs((ok and found) or {}) do
+            local okO, on = pcall(isOpen, d)
+            if okO and on then up[d:GetAddress()] = true end
+        end
+    end
+    return up
+end
 
 -- Runs in the world while a multiplayer role is set, every tick (main.lua):
 -- in the round of world modules the menu's rows came seconds after it opened.

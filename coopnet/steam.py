@@ -9,6 +9,7 @@ from ctypes import c_bool, c_char_p, c_float, c_int, c_int64, c_size_t, c_uint32
 
 from rudp import LIMIT, OK, LinkStatus
 import log
+import worldchat
 
 APP_ID = "1783560"
 CODE_PREFIX = "TLC-"
@@ -145,6 +146,7 @@ class SteamLink:
         self.my_id = str(self.me)
         self.utils = c_void_p(dll.SteamAPI_SteamNetworkingUtils_SteamAPI_v004())
         self.events = []
+        self.world_chat = None      # worldchat.WorldChat, once the mod has named it
         self.q = []
         self.names_wanted = set()
         self.lost = []              # Steam ids whose session failed (CB_SESSION_FAILED)
@@ -399,6 +401,18 @@ class SteamLink:
         return (f"state {state}, ping {st.ping} ms, rate {st.send_rate} B/s, waiting {st.pending_reliable}+{st.pending_unreliable} B, "
                 f"unacked {st.sent_unacked_reliable} B, queue time {st.queue_time / 1000:.0f} ms, out {st.out_bps:.0f} B/s")
 
+    def world(self, args):
+        """steam|<seq>|world|... from Lua (worldchat.py). The answers come as events."""
+        if self.world_chat is None:
+            self.world_chat = worldchat.WorldChat(
+                lambda: worldchat.Api(self.dll, self.pipe, self.me, self.friends_if), lambda line: self.events.append(line))
+        self.world_chat.command(args)
+        return []
+
+    def close_world(self):
+        if self.world_chat is not None:
+            self.world_chat.close()
+
     def take_lost(self):
         lost, self.lost = self.lost, []
         return lost
@@ -444,8 +458,12 @@ class SteamLink:
                     connect = JoinRequested.from_address(msg.param).connect.decode("utf-8", "replace")
                     if connect.startswith("-coopJoin="):
                         self.events.append(f"steam|0|joinrequest|{connect.split('=', 1)[1].strip()}".encode())
+                elif self.world_chat is not None and msg.callback in worldchat.CALLBACKS:
+                    self.world_chat.callback(msg.callback, msg.param)
             finally:
                 d.SteamAPI_ManualDispatch_FreeLastCallback(self.pipe)
+        if self.world_chat is not None:
+            self.world_chat.tick()
 
     def take_events(self):
         ev, self.events = self.events, []

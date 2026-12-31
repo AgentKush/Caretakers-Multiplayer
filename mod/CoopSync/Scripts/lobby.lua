@@ -60,7 +60,8 @@ local store = require("store")
 -- whether the death screen offers the other players (hostset.lua).
 -- 0.5.10-mp8: npcscrap, a wreck a follower took apart (npc.lua); a "t" drop, a
 -- fruit hanging on a tree (fields 21 and 22: its size and its tree), and hung,
--- its size as it grows (ocean.lua); thrown and boom, a grenade (thrown.lua).
+-- its size as it grows (ocean.lua); thrown and boom, a grenade (thrown.lua);
+-- chat, what a player writes (chat.lua).
 -- Raise it once per release that changes the wire, in the smallest step (user
 -- 2026-12-06: after 0.5.2-mp8 came 0.5.3-mp8, never a jump like 0.6),
 -- not again for further changes before that release: a kind added, removed
@@ -73,7 +74,7 @@ local store = require("store")
 M.VERSION = "0.5.10-mp8"
 -- Hash of the kinds sent and handled (luatests/wire_kinds.txt). Only the test
 -- reads it: a reminder to raise VERSION, not something compared on the wire.
-M.WIRE_SIG = "1ed9126d8c460e22"
+M.WIRE_SIG = "b35ae9496f2926ee"
 -- Which build of the mod this is (package.py: the version and every script).
 -- Two builds with the same message kinds still act differently, and played
 -- together that showed as bugs nobody could explain (analysis 2026-12-14; on
@@ -582,9 +583,25 @@ end
 function M.setPlayerName(name)
     name = (name or ""):gsub("[|\r\n]", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if name == "" then return false end
+    if name == M.playerName then return true end
+    -- A copy of a world is named after its player ("<name>-<world>"): the names
+    -- had before are kept, or a copy made under one was no longer known as own.
+    if M.playerName ~= "" then
+        local former = { M.playerName }
+        for _, n in ipairs(store.get("formerNames") or {}) do
+            if n ~= name and n ~= M.playerName and #former < 10 then former[#former + 1] = n end
+        end
+        store.set("formerNames", former)
+    end
     M.playerName = name
     store.set("playerName", name)
     return true
+end
+-- What a copy of this player's own begins with: by the name now, then the former ones.
+local function ownPrefixes()
+    local out = { copyPrefix(M.playerName) }
+    for _, n in ipairs(store.get("formerNames") or {}) do out[#out + 1] = copyPrefix(n) end
+    return out
 end
 
 -- Joining a LAN host by address (another network over Tailscale carries no
@@ -630,8 +647,9 @@ function M.home() return home end
 -- world it came from, whose host file holds its things (user 2026-12-05).
 function M.ownOrigin()
     if role ~= "guest" or not hostWorld then return nil end
-    local p = copyPrefix(M.playerName)
-    if hostWorld:sub(1, #p) == p and #hostWorld > #p then return hostWorld:sub(#p + 1) end
+    for _, p in ipairs(ownPrefixes()) do
+        if hostWorld:sub(1, #p) == p and #hostWorld > #p then return hostWorld:sub(#p + 1) end
+    end
 end
 -- A guest in a copy another guest made ("<first host>-<world>", audit #22):
 -- its things are in the name file written as the first host's guest in that
@@ -640,11 +658,12 @@ end
 -- ownOrigin's. nil when there is none.
 function M.copyNameKeys()
     if role ~= "guest" or not hostWorld then return nil end
-    local keys, own = {}, copyPrefix(M.playerName)
+    local keys, own = {}, {}
+    for _, p in ipairs(ownPrefixes()) do own[p] = true end
     local i = hostWorld:find("-", 2, true)
     while i and i < #hostWorld do
         local prefix = hostWorld:sub(1, i)
-        if prefix ~= own then
+        if not own[prefix] then
             keys[#keys + 1] = "name_" .. namePart(hostWorld:sub(1, i - 1)) .. "_" .. hostWorld:sub(i + 1):gsub("[^%w_-]", "_")
         end
         i = hostWorld:find("-", i + 1, true)
