@@ -11,7 +11,8 @@
 -- the inventories (inv_*, spelare_*), which are large and written apart.
 --
 -- The sections, by their key in the file:
---   playerName       the name on the LAN (lobby.lua)
+--   playerName       the name Steam last gave, used until it answers (lobby.lua)
+--   formerNames      the names before it: copies of worlds are named after them (lobby.lua)
 --   lastJoinAddress  the last address typed for "Join by IP" (lobby.lua)
 --   hostSettings     the values this game hosts with (hostset.lua)
 --   friends          steamId -> { name, state } (friends.lua)
@@ -28,6 +29,8 @@
 --   slotSince        the host's: slot name -> when another world was put into it (lobby.lua)
 --   puppets          the other players' puppets, for a hot reload (peers.lua)
 --   uplinks          world -> uplink tower -> 2 charged, 3 activated by some player (uplink.lua)
+--   worldChat        { on (joined, off until the player asks), muted = { Steam id -> name } } (worldchat.lua)
+--   chatView         how the chat looks to this player (chatview.lua)
 --   questOpen        world -> mission steps others did that stay open here (questopen.lua)
 --
 -- Written whole on every change, through a .tmp file: a crash between

@@ -20,6 +20,7 @@ local MAX_PLAYERS = require("maxplayers")
 
 local marks = require("marks")
 local pingmark = require("pingmark")
+local chat = require("chat")
 local doors = require("doors")
 local localPC, realTime, console
 
@@ -1402,6 +1403,7 @@ function M.clear()
     for _, id in ipairs(M.ids()) do M.remove(id) end
     marks.drop()
     pingmark.reset()
+    chat.reset()
     summon = nil
 end
 
@@ -1412,6 +1414,7 @@ function M.worldLeft()
     findMemo = {}
     marks.worldLeft()
     pingmark.worldLeft()
+    chat.worldLeft()
     selfPos.x, selfPos.y, selfPos.z = nil, nil, nil
     RT.reset()
     for _, p in pairs(M.list) do

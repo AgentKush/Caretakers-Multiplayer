@@ -4,6 +4,14 @@
 
 Network protocol 0.5.10-mp8: all players need this build.
 
+### New
+
+- Text chat: Enter opens a line at the lower left, Enter sends it to everyone, Esc closes it unsent. Messages stand above it for 12 s and fade, also over an open window (where nothing can be written) but not over the Esc menu, where they wait until it is closed, the name in the player's colour; with the line open the last eight are shown again. The game takes no input while you type. What is written is not logged, so it is not in a bug report.
+- The chat stands on a dark panel, and every message wraps inside it. While the line is open the panel keeps one size, on both tabs and with any number of messages. New on the Settings page, for your own game only: text size (80 to 150%), how dark the panel is, how long messages stay, and plain white names instead of coloured ones.
+- World chat: a second tab on the chat line for everyone who plays with this mod and has joined, in whatever game, also while playing alone. Off until you join, on that tab or on the Settings page. It is public: everyone in it reads what you write and sees your Steam name and profile. Messages are marked `[World]` and never push the crew's away; a click on a name mutes that player, a second click on the note undoes it. It runs over a Steam lobby and needs Steam. Not tried with many players yet.
+- The mouse pointer shows while the chat line is open; click a tab or press Tab to change between Crew and World.
+- Players are called by their Steam name. It is asked for while playing, so a name changed on Steam comes along; before, the first name the mod had saved stayed for good. Copies of worlds named after a former name are still known as the player's own.
+
 ### Fixed
 
 #### Other mods

@@ -92,6 +92,25 @@ Vehicles and boats are an important part of The Last Caretaker. Their synchroniz
 - Vehicle condition and damage states.
 - Forklift operation and transported cargo.
 
+### Text Chat
+
+- Press **Enter** to write to everyone in the session, **Enter** again to send, **Esc** to close without sending.
+- Messages stay on the screen for 12 seconds, then fade; opening the line shows the last eight again.
+- The game takes no input while you type, so your character stands still.
+- While a window is open (the inventory, the map, a terminal) you still see new messages, but cannot write until you close it. Nothing shows over the Esc menu: messages wait until you close it.
+- The Settings page of the Multiplayer window has the text size (80 to 150%), how dark the panel behind the chat is, how long messages stay, and plain white names. These are for your own game only.
+- The mouse pointer shows while the line is open. Two tabs above it, **Crew** (this session) and **World**, are changed with a click or the **Tab** key.
+
+#### World chat
+
+A text chat with everyone who plays The Last Caretaker with this mod and has joined it, whatever game they are in. It is off until you join.
+
+- Join with the button on the **World** tab, or with *World chat* on the Settings page of the Multiplayer window (also on the title screen). It stays on until you switch it off there.
+- It works while you play alone too: **Enter** then opens the line on **World**.
+- It is public: everyone in it can read what you write, and they see your Steam name and can find your Steam profile. Nobody moderates it.
+- World messages are marked `[World]`. Click a name while the line is open to mute that player, click the note that appears to undo it. The Settings page can unmute everyone.
+- It runs over a Steam lobby, so it needs Steam. When a room is full another one is opened, so with very many players not everyone is in the same room.
+
 ### Creatures and Combat
 
 Hostile creatures and combat interactions are synchronized across the session.
@@ -210,6 +229,7 @@ It's fair to be careful with a mod that ships an exe and a DLL. Here is everythi
 **What coopnet does, and nothing else:**
 
 - Sends game messages to the other players through Steam's own networking (`SteamNetworkingMessages` in the game's `steam_api64.dll`), or with LAN play over UDP ports 47020 (game) and 47021 (finding servers on the local network).
+- Only if you join the world chat: finds or opens a hidden Steam lobby for this mod, and sends and receives the world chat's messages through it. Leaving the world chat or closing the game leaves the lobby.
 - Sends the host's save file to the guest when you join, and keeps a copy of your singleplayer saves while a multiplayer session runs, so multiplayer never changes them (`saves.py`).
 - Reads and writes the clipboard for *Copy invite* (`clip.py`).
 - Checks this repo's latest release on GitHub for the in-game update button (`update.py`); with the nightly channel (`nightly` in `update_channel.txt` in the mod folder) also the latest one of [Caretakers-Multiplayer-nightly](https://github.com/Bemno/Caretakers-Multiplayer-nightly). The installer it downloads is checked against the SHA-256 GitHub reports before it runs.
@@ -229,7 +249,9 @@ It does not collect or send anything else, and it has no other servers.
 
 ## Privacy
 
-The mod only talks to the players you choose to play with (through Steam, or directly on your LAN or by IP), and to GitHub to check for a newer release of this mod. Apart from bug reports it sends no data to the developer or anyone else.
+The mod only talks to the players you choose to play with (through Steam, or directly on your LAN or by IP), and to GitHub to check for a newer release of this mod. The world chat is the one exception, and it is off until you join it (see below). Apart from bug reports and the world chat it sends no data to the developer or anyone else.
+
+While you are in the world chat, your game is in a Steam lobby with players you do not know. What you write there goes through Steam to everyone in it, and they see your Steam name and Steam ID, and with that your profile. The mod does not write world chat messages, or the names and Steam IDs of the people in it, to its logs. Where the mod and coopnet cannot use shared memory (the mod's DLL is missing or could not open it), they pass everything to each other through the files `in.log` and `out.log` in the mod's `io` folder on your computer, and world chat messages, names and Steam IDs are in those files too; they are not part of a bug report. The names and Steam IDs of players you mute are kept in the mod's `state.json` on your computer.
 
 A bug report goes to the developer's Discord only when a player chooses to send one. It holds what they wrote and the mod's and the game's logs, cleaned of player names, IP addresses, Steam IDs, and Windows account and computer names; crash dumps stay on your computer. When one player reports a bug during a session, the other players' games may send their cleaned logs for the same report, so the problem can be seen from each side. A host can also be set up to keep the reports itself.
 

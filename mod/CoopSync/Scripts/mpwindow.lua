@@ -32,6 +32,8 @@ local T = require("text")
 local hostset = require("hostset")
 local marks = require("marks")
 local colors = require("colors")
+local worldchat = require("worldchat")
+local chatview = require("chatview")
 local faults = require("faults")
 local overview = require("overview")
 local latency = require("latency")
@@ -164,6 +166,8 @@ local function valueText(key, v)
     if key == "silence" then return v == 0 and T("hs_off") or T("mp_s", v) end
     if key == "autosave" then return v == 0 and T("hs_off") or T("hs_every_min", v) end
     if key == "zone" or key == "respawn" then return T("mp_m", v) end
+    if key == "chatsize" or key == "chatback" then return v .. "%" end
+    if key == "chattime" then return T("mp_s", v) end
     if key == "markrange" then return v == 0 and T("hs_off") or T("mp_m", v) end
     if key == "markstyle" then return T(v == "dot" and "mp_style_dot" or "mp_style_arrow") end
     if key == "mycolour" then
@@ -681,7 +685,8 @@ end
 -- Settings
 
 -- The Settings page, top to bottom (the settings themselves: hostset.lua; the
--- ones with mine = true are this game's own, marks.lua: a guest changes them too).
+-- ones with mine = true are this game's own, marks.lua and worldchat.lua: a guest
+-- changes them too, and a button of them is on the title screen as well).
 local SETTINGS = {
     { sec = "mp_sec_marks" },
     { key = "mycolour", label = "mp_mycolour", d = "mp_d_mycolour", mine = true, preview = true },
@@ -689,6 +694,14 @@ local SETTINGS = {
     { key = "markrange", label = "mp_markrange", d = "mp_d_markrange", mine = true },
     { key = "markwalls", label = "mp_markwalls", d = "mp_d_markwalls", toggle = true, indent = true, mine = true },
     { key = "markedge", label = "mp_markedge", d = "mp_d_markedge", toggle = true, indent = true, mine = true },
+    { sec = "mp_sec_chat" },
+    { key = "chatsize", label = "mp_chatsize", d = "mp_d_chatsize", mine = true },
+    { key = "chatback", label = "mp_chatback", d = "mp_d_chatback", mine = true },
+    { key = "chattime", label = "mp_chattime", d = "mp_d_chattime", mine = true },
+    { key = "chatplain", label = "mp_chatplain", d = "mp_d_chatplain", toggle = true, mine = true },
+    { sec = "mp_sec_worldchat" },
+    { key = "worldchat", label = "mp_worldchat", d = "mp_d_worldchat", toggle = true, mine = true },
+    { button = "unmute", label = "mp_unmute", d = "mp_d_unmute", mine = true },
     { sec = "mp_sec_conn" },
     { key = "max", label = "mp_max", d = "mp_d_max", slider = true },
     { key = "ping", label = "mp_ping", d = "mp_d_ping" },
@@ -717,7 +730,9 @@ local function description(row)
 end
 
 -- Who keeps a setting.
-local function keeper(key) return marks.DEFAULTS[key] ~= nil and marks or hostset end
+local function keeper(key)
+    return marks.DEFAULTS[key] ~= nil and marks or chatview.DEFAULTS[key] ~= nil and chatview or worldchat.DEFAULTS[key] ~= nil and worldchat or hostset
+end
 
 local function stepIndex(steps, v)
     for i, s in ipairs(steps) do if s == v then return i end end
@@ -744,6 +759,9 @@ end
 
 local function infoWord(key) return key == "drift" and hostset.driftWord() or hostset.parkedWord() end
 
+-- The button's words: how many world chat players are muted.
+local function unmuteLabel() return T("mp_unmute_n", worldchat.mutedCount()) end
+
 -- On the title screen: this game's own values, used when it hosts next
 -- (hostset.setOwnMany); the rows that only mean something in a session
 -- (comparison, paused modules) are left out.
@@ -753,7 +771,7 @@ local function buildSettings(S, ui, list)
         local w
         local label = row.label and T(row.label)
         if row.indent then label = "    " .. label end
-        if S.title and (row.info or row.button) then goto continue end
+        if S.title and (row.info or row.button) and not row.mine then goto continue end
         if row.sec then
             ui.section(list, T(row.sec))
         elseif row.key and (host or row.mine) then
@@ -788,7 +806,7 @@ local function buildSettings(S, ui, list)
             w = ui.entry(list, label, word)
             S.info[row.info], S.infoText[row.info] = w, word
         elseif row.button then
-            w = ui.button(list, label, row.button)
+            w = ui.button(list, row.button == "unmute" and unmuteLabel() or label, row.button)
             S.btn[row.button] = w
         end
         if w then ui.help(w, T(row.label), description(row)) end
@@ -922,6 +940,14 @@ local function refreshSettings(S)
         enable(S.btn.apply, changed)
     end
     if S.btn.retry then enable(S.btn.retry, #faults.parkedNames() > 0) end
+    if S.btn.unmute then
+        local label = unmuteLabel()
+        if S.unmuteText ~= label then
+            S.unmuteText = label
+            pcall(function() S.btn.unmute:SetText(FText(label), 0) end)
+        end
+        enable(S.btn.unmute, worldchat.mutedCount() > 0)
+    end
 end
 
 ----------------------------------------------------------------------------
@@ -1519,6 +1545,8 @@ local function act(S, action, over)
         local values = pendingValues(S)
         -- A guest's hostset takes nothing; marks takes its own keys only.
         local own, changed = marks.setMany(values), set(values)
+        for _, key in ipairs(worldchat.setMany(values)) do own[#own + 1] = key end
+        for _, key in ipairs(chatview.setMany(values)) do own[#own + 1] = key end
         local busy = values.mycolour and values.mycolour > 0 and colourHolder(values.mycolour)
         if busy then
             -- Kept as the wish: lobby.lua asks again until it is free.
@@ -1531,6 +1559,9 @@ local function act(S, action, over)
         for key, r in pairs(S.set) do setWidget(r, keeper(key).DEFAULTS[key]) end
     elseif action == "retry" then
         faults.retry()
+    elseif action == "unmute" then
+        show(S, upper(T("mp_unmute")), T("mp_unmuted", worldchat.unmuteAll()))
+        S.pinnedOn = over
     elseif action == "mark" and p == "players" then
         local d = selected(S, "players")
         local name = d and d.slot ~= mySlot() and lobby.nameOf(d.slot)
@@ -1864,6 +1895,7 @@ end
 -- are still whole. Left open, its timer reached into the world being torn
 -- down and the game crashed (load of the current slot, 2026-12-09).
 function M.beforeTravel()
+    require("chat").beforeTravel()
     if W then M.close("world change") end
 end
 

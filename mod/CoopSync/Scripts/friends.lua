@@ -332,11 +332,12 @@ function M.tick()
         sendApproved()
         -- coopnet may have said who we are before the mod listened.
         if not lobby.me then net.send("steam", "whoami") end
-        if lobby.me and lobby.playerName == "" then
-            -- No Steam name on the bench: the player is named after the port.
-            if lobby.me:match("^udp:") then lobby.setPlayerName(T("player_n", lobby.me:sub(5)))
-            else net.send("steam", "name", lobby.me) end
-        end
+        -- The player is called what Steam calls them, now (user 2026-12-31): asked
+        -- every time, so a name changed on Steam comes along. A saved name serves
+        -- until the answer and without Steam.
+        if lobby.me and not lobby.me:match("^udp:") then net.send("steam", "name", lobby.me)
+        -- No Steam name on the bench: the player is named after the port.
+        elseif lobby.me and lobby.playerName == "" then lobby.setPlayerName(T("player_n", lobby.me:sub(5))) end
         for id, e in pairs(M.entries) do if e.state == "requested" then request(id) end end
     end
     if active and now - lastAsk >= ASK_EVERY then
@@ -401,7 +402,7 @@ function M.handle(msg)
     elseif what == "name" then
         local name = msg[5] or ""
         if id == lobby.me then
-            if lobby.playerName == "" and name ~= "" then lobby.setPlayerName(name) end
+            if name ~= "" then lobby.setPlayerName(name) end
         else
             if held and held.id == id and name ~= "" then held.name = name end
             local e = M.entries[id]

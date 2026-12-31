@@ -719,7 +719,7 @@ local function updateSettle()
         -- the host, who did not join and may have a game window open by now.
         pcall(function()
             local pc = localPC()
-            if role == "host" or not pc.bShowMouseCursor or mpwindow.isOpen() or pausemenu.isOpen() or death.screenOpen() then return end
+            if role == "host" or not pc.bShowMouseCursor or mpwindow.isOpen() or pausemenu.isOpen() or death.screenOpen() or require("chat").isOpen() then return end
             pc.bShowMouseCursor = false
             StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_GameOnly(pc, false)
             log("the menu's mouse cursor was still on, taken away")
@@ -735,7 +735,7 @@ local function guestSettled(inWorld)
 end
 
 local function handle(msg, inWorld)
-    if msg[1] == "mouse" then pcall(death.mouse, msg) pcall(pausemenu.mouse, msg) pcall(mpwindow.mouse, msg) end
+    if msg[1] == "mouse" then pcall(death.mouse, msg) pcall(pausemenu.mouse, msg) pcall(mpwindow.mouse, msg) pcall(require("chat").mouse, msg) end
     -- coopnet's own lines have no sender. Only the host's own lines show that
     -- the host is alive: its coopnet goes on passing the other guests' lines
     -- while its game hangs.
@@ -745,13 +745,14 @@ local function handle(msg, inWorld)
         pcall(lobby.handle, msg)
         return
     end
-    -- A key typed into the game window while the chat is open (keys.py).
     -- coopnet never hands a game its own lines; one that claims to be from
     -- this game's slot is dropped before any module sees it.
     if msg.from and msg.from == net.me then return end
     -- The host is another build and offers its copy (hostupdate.lua): nothing
     -- else it says is for this one.
     if hostupdate.handle(msg) or (msg.from and hostupdate.active()) then return end
+    -- The world chat (worldchat.lua) before anything asks for a role: it works playing alone too.
+    if require("worldchat").handle(msg) then return end
     if bugreport.handle(msg) or menu.handle(msg) or friends.handle(msg) or lobby.handle(msg) or require("modsync").handle(msg) then return end
     -- The host's round trip table only stores numbers: taken before the role
     -- and the settled world, so a guest still joining or loading sees the
@@ -762,6 +763,9 @@ local function handle(msg, inWorld)
     -- table above, so a guest still loading the world already has them.
     if msg[1] == "hset" then hostset.apply(msg) return end
     if not role then return end
+    -- What a player writes (chat.lua): only text, taken at once, so a guest still
+    -- loading reads it once it is there.
+    if require("chat").handle(msg) then return end
     if role == "guest" and not guestSettled(inWorld) then
         inbox.keepEarly(msg)
         return
@@ -997,7 +1001,11 @@ local function tick()
     timed("net", pumpNet)
     timed("assets", assets.tick)
     timed("zap", zap.tick)
-    if not role then return end
+    timed("worldchat", require("worldchat").tick)
+    if not role then
+        timed("chat", require("chat").alone, curLevel ~= "Empty")
+        return
+    end
     -- The game can load the world anew without the Empty level in between:
     -- the host's own respawn after a death did (user 2026-12-18). Nothing was
     -- reset, and placed.lua took the whole reloaded world (the station's
@@ -1034,6 +1042,7 @@ local function tick()
         -- world. A guest keeps its own: what the host sent since is.
         if role == "host" then net.worldLeft() end
         worldSince = realTime()
+        require("chat").here()
     end
     if not worldState and realTime() - worldStateAt >= 1 then
         worldStateAt = realTime()
@@ -1194,6 +1203,8 @@ require("gone").init(log)
 require("mapicons").init(net, lobby, log)
 require("mapmarks").init(net, lobby, log)
 require("pingmark").init(net, lobby, log, localPC, realTime, function(id) return lobby.players[id] end)
+require("worldchat").init(net, log)
+require("chat").init(net, lobby, log, localPC, realTime, function(id) return lobby.players[id] end)
 require("codelocks").init(net, lobby, log)
 require("portals").init(net, lobby, log)
 require("worldlogic").init(net, lobby, log)

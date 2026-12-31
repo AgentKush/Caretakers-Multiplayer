@@ -25,6 +25,7 @@ import session
 import social
 import transfer
 import update
+import worldchat
 import log
 
 DEFAULT_SAVEDIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Voyage", "Saved", "SaveGames", "Coop")
@@ -284,6 +285,11 @@ def left_mouse_down():
     return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8001)
 
 
+def esc_down():
+    import ctypes
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+
+
 class UdpLink(rudp.DatagramLink):
     """Test bench link: every game on one machine, told apart by port. The
     host is the game the others point --peer at. Friend-list traffic (channel
@@ -463,6 +469,8 @@ class Bridge:
         # the mouse button is read here and the mod pairs it with hover.
         self.mouse_down = left_mouse_down
         self.mouse_was = False
+        # Esc too: the chat gives the game its keys back once it is up again.
+        self.esc_down, self.esc_was = esc_down, False
         self.social = social.Social()
         self.social.full_fn = self.session.is_full_for
         self.social.friend_fn = lambda sid: bool(getattr(self.link, "is_friend", lambda _: False)(sid))
@@ -788,6 +796,8 @@ class Bridge:
             for to_id, data in packets:
                 link.send_q(to_id, data)
             return lines
+        if cmd == "world":
+            return link.world(args[1:]) if hasattr(link, "world") else worldchat.without_steam(args[1:])
         if cmd == "whoami":
             return [l.decode("utf-8") for l in link.hello_lines()]
         if cmd == "resolve":
@@ -1380,7 +1390,11 @@ class Bridge:
                 # the session for everyone when this is the host.
                 self.bad_lines += 1
                 if self.bad_lines <= BAD_LINES_LOGGED:
-                    log.error(f"line from the game not understood ({e!r}): {line[:120]!r}")
+                    # What a player writes to the world chat is never logged.
+                    if line.startswith(b"steam|") and line.split(b"|", 3)[2:3] == [b"world"]:
+                        log.error(f"world chat line from the game not understood ({type(e).__name__})")
+                    else:
+                        log.error(f"line from the game not understood ({e!r}): {line[:120]!r}")
         lua_lines = []
         if self.session.link is not self.link:
             # No session on this link (idle, or playing on the LAN): Steam's
@@ -1408,6 +1422,10 @@ class Bridge:
         if down != self.mouse_was:
             self.mouse_was = down
             lua_lines.append(b"mouse|0|1" if down else b"mouse|0|0")
+        esc = self.esc_down()
+        if esc != self.esc_was:
+            self.esc_was = esc
+            lua_lines.append(b"mouse|0|esc|1" if esc else b"mouse|0|esc|0")
         if hasattr(self.link, "take_events"):
             lua_lines.extend(self.link.take_events())
         if hasattr(self.link, "take_lost"):
@@ -1449,6 +1467,9 @@ def game_closed(bridge, code, claim=0):
         os.remove(os.path.join(bridge.io_dir, "coopnet.alive"))
     except OSError:
         pass
+    # Out of the world chat at once, not when the reports have gone.
+    if hasattr(bridge.link, "close_world"):
+        bridge.link.close_world()
     bridge.goodbye()
     r = bridge.reporter
     try:
