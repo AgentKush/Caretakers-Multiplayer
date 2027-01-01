@@ -18,6 +18,16 @@ M.DEFS = {
     -- Personal: each player chooses, the host's value never applies to the guest.
     { key = "names", personal = true, values = { 1, 0 }, default = 1, text = "opt_names_on", zeroText = "opt_names_off",
       header = "opt_names_h", valueText = "opt_on", zeroValueText = "opt_off", help = "help_names" },
+    -- How the chat looks (chat.lua): the size of its text and how dark the panel is,
+    -- in percent, the seconds a message stays, names in white instead of in colour.
+    { key = "chatsize", personal = true, values = { 80, 100, 125, 150 }, default = 100,
+      header = "opt_chatsize_h", valueText = "opt_percent", help = "help_chatsize" },
+    { key = "chatback", personal = true, values = { 50, 70, 85, 100 }, default = 85,
+      header = "opt_chatback_h", valueText = "opt_percent", help = "help_chatback" },
+    { key = "chattime", personal = true, values = { 8, 12, 20, 40 }, default = 12,
+      header = "opt_chattime_h", valueText = "opt_seconds", help = "help_chattime" },
+    { key = "chatplain", personal = true, values = { 0, 1 }, default = 0,
+      header = "opt_chatplain_h", valueText = "opt_on", zeroValueText = "opt_off", help = "help_chatplain" },
 }
 
 local net, log, path
@@ -69,6 +79,7 @@ end
 
 function M.text(key, asGuest)
     local d, v = def(key), M.get(key, asGuest)
+    if not d.text then return T(d.header) .. " - " .. M.valueText(key, v) end
     if v == 0 and d.zeroText then return T(d.zeroText) end
     return T(d.text, v)
 end

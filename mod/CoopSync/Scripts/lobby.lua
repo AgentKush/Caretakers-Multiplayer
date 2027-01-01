@@ -709,6 +709,7 @@ function M.loadWorld(name)
     -- world changes on the title screen (tick): until then the old world's
     -- player and saves must not be written under the new name.
     pendingLoad = "Coop/" .. name
+    pcall(function() require("chat").beforeTravel() end)
     pcall(function() UEHelpers.GetGameInstance():GotoInitialState() end)
     return true
 end
@@ -722,6 +723,7 @@ function M.worldRestarted()
     M.rejoinFromTitle()
     status("joining")
     pcall(function() require("props").pause() require("drops").pause() end)
+    pcall(function() require("chat").beforeTravel() end)
     pcall(function() UEHelpers.GetGameInstance():GotoInitialState() end)
 end
 
@@ -736,6 +738,7 @@ function M.newWorldFromGame(name)
     status("creating", name)
     pcall(function() require("props").pause() require("drops").pause() end)
     pendingNew = name
+    pcall(function() require("chat").beforeTravel() end)
     pcall(function() UEHelpers.GetGameInstance():GotoInitialState() end)
     return true
 end
@@ -930,6 +933,7 @@ function M.tick()
         end
         followHost = false
         pcall(function() require("props").pause() require("drops").pause() end)
+        pcall(function() require("chat").beforeTravel() end)
         pcall(function() UEHelpers.GetGameInstance():GotoInitialState() end)
     end
     if wasInMp and level == "Empty" and not pendingLoad and not pendingNew and not joining and not sendState and not traveling then

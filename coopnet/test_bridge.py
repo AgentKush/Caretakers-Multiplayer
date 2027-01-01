@@ -201,10 +201,44 @@ def test_mouse_button_changes_reach_lua(tmp_path):
     d.mkdir()
     b = coopnet.Bridge(str(d), coopnet.UdpLink(47131, "127.0.0.1:47132"), str(tmp_path / "save"))
     states = iter([False, True, True, False])
-    b.mouse_down = lambda: next(states)
+    b.mouse_down, b.esc_down = lambda: next(states), lambda: False
     for _ in range(4):
         b.step()
     assert _in(b).splitlines() == ["mouse|0|1", "mouse|0|0"]
+    b.link.sock.close()
+
+
+def test_esc_key_changes_reach_lua(tmp_path):
+    d = tmp_path / "m"
+    d.mkdir()
+    b = coopnet.Bridge(str(d), coopnet.UdpLink(47133, "127.0.0.1:47134"), str(tmp_path / "save"))
+    states = iter([False, True, True, False])
+    b.mouse_down, b.esc_down = lambda: False, lambda: next(states)
+    for _ in range(4):
+        b.step()
+    assert _in(b).splitlines() == ["mouse|0|esc|1", "mouse|0|esc|0"]
+    b.link.sock.close()
+
+
+def test_what_a_player_writes_is_never_printed(tmp_path, capsys):
+    a, b = _pair(tmp_path)
+
+    def broken(*_):
+        raise ValueError("no")
+    a.from_lua = broken
+    _lua(a, "chat|1|hush from the game")
+    _lua(a, "prop|2|other line")
+    a.step()
+    b.from_peer(b"chat|1|hush\nbroken", [])
+    b.from_peer = broken
+    a.game.send(b"chat|3|hush from the net")
+    end = time.monotonic() + 1
+    while time.monotonic() < end:
+        a.link.tick()
+        b.step()
+    out = capsys.readouterr().out
+    assert "other line" in out and out.count("chat|...") == 3 and "hush" not in out
+    a.link.sock.close()
     b.link.sock.close()
 
 

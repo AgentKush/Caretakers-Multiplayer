@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New: text chat with the other player. Enter opens a line, Enter sends it, Esc closes it. Both players need this version
+- New: Multiplayer > Options: the chat's text size, its background, how long messages stay, and plain white names
+
 ## 0.2.99 — 2026-12-28
 
 A big one: a calmer boat you can move around on while the other player drives, enemies that go for both of you, and fewer things that vanish or come loose. Both players need this version.

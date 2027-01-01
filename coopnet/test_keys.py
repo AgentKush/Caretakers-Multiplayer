@@ -68,7 +68,7 @@ def test_keys_reach_lua_while_typing(tmp_path):
     d = tmp_path / "k"
     d.mkdir()
     b = coopnet.Bridge(str(d), coopnet.UdpLink(47141, "127.0.0.1:47142"), str(tmp_path / "save"))
-    b.mouse_down = lambda: False
+    b.mouse_down = b.esc_down = lambda: False
     u = FakeUser32()
     b.typing = keys.Typing(u)
     with open(b.out_path, "ab") as f:

@@ -155,6 +155,16 @@ def left_mouse_down():
     return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8001)
 
 
+def esc_down():
+    import ctypes
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+
+
+def for_log(line, n):
+    """The start of a line that was not understood. What a player writes in the chat is never logged."""
+    return b"chat|..." if line.startswith(b"chat|") else line[:n]
+
+
 
 def lan_addresses():
     """This computer's IPv4 addresses on its networks, the default route first.
@@ -332,6 +342,8 @@ class Bridge:
         # the mouse button is read here and the mod pairs it with hover.
         self.mouse_down = left_mouse_down
         self.mouse_was = False
+        # Esc too: the chat gives the game its keys back once it is up again.
+        self.esc_down, self.esc_was = esc_down, False
         self.last_keys = 0.0
         self.typing = keys.Typing()
         self.social = social.Social()
@@ -710,7 +722,7 @@ class Bridge:
         if pkt.startswith(b"hello|"):
             self.copies.wanted = False      # until this guest asks
         if b"\n" in pkt or b"\r" in pkt:
-            print(f"coopnet: rad med radbrytning från nätet kastad: {pkt[:60]!r}", flush=True)
+            print(f"coopnet: rad med radbrytning från nätet kastad: {for_log(pkt, 60)!r}", flush=True)
             return
         lua_lines.append(pkt)
         self.received += 1
@@ -740,7 +752,7 @@ class Bridge:
             try:
                 self.from_lua(line)
             except (ValueError, IndexError) as e:
-                print(f"coopnet: rad från moden hoppades över ({e}): {line[:80]!r}", flush=True)
+                print(f"coopnet: rad från moden hoppades över ({e}): {for_log(line, 80)!r}", flush=True)
         lua_lines = []
         if self.game is not self.link:
             self.link.receive()  # Steam's channel 0 is drained, not used
@@ -748,7 +760,7 @@ class Bridge:
             try:
                 self.from_peer(pkt, lua_lines)
             except (OSError, ValueError, IndexError) as e:
-                print(f"coopnet: rad från nätet hoppades över ({e}): {pkt[:60]!r}", flush=True)
+                print(f"coopnet: rad från nätet hoppades över ({e}): {for_log(pkt, 60)!r}", flush=True)
         self.copies.tick(now)
         for sender, data in self.link.receive_q():
             packets, lines = self.social.incoming(sender, data)
@@ -762,6 +774,10 @@ class Bridge:
         if down != self.mouse_was:
             self.mouse_was = down
             lua_lines.append(b"mouse|0|1" if down else b"mouse|0|0")
+        esc = self.esc_down()
+        if esc != self.esc_was:
+            self.esc_was = esc
+            lua_lines.append(b"mouse|0|esc|1" if esc else b"mouse|0|esc|0")
         # At most every 10 ms: each poll reads every key of the keyboard, and the
         # loop runs at 500 Hz.
         if self.typing.on and now - self.last_keys >= KEYS_EVERY:

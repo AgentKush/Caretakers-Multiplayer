@@ -86,6 +86,21 @@ local function findMenu()
     end
 end
 
+-- Is the Esc menu up, or the game's Options it opens in its own place? For
+-- chat.lua, which asks several times a second: the search for Options has its gap.
+local optionsAt, optionsUp = -100, false
+function M.escUp()
+    if findMenu() then return true end
+    if os.clock() - optionsAt >= 0.25 then
+        optionsAt, optionsUp = os.clock(), false
+        for _, d in ipairs(require("native").all("BP_Options_Dialog_C", RF_CLASS_DEFAULT) or {}) do
+            local ok, up = pcall(isOpen, d)
+            if ok and up then optionsUp = true end
+        end
+    end
+    return optionsUp
+end
+
 local function children(panel)
     local out = {}
     local ok, arr = pcall(function() return panel:GetAllChildren() end)

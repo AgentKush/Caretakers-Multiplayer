@@ -1086,13 +1086,16 @@ local function guestSettled()
 end
 
 local function handle(msg)
-    if msg[1] == "mouse" then pcall(death.mouse, msg) pcall(pausemenu.mouse, msg) end
+    if msg[1] == "mouse" then pcall(death.mouse, msg) pcall(pausemenu.mouse, msg) pcall(require("chat").mouse, msg) end
     if msg[1] == "key" then pcall(pausemenu.key, msg) return end
     -- coopnet's own lines carry sequence 0; anything else came from the other game.
     if msg[2] ~= "0" then hostlost.heard() end
     if msg[1] == "hostbye" then hostlost.hostBye() return end
     if bugreport.handle(msg) or menu.handle(msg) or friends.handle(msg) or lobby.handle(msg) or require("options").handle(msg) or require("modsync").handle(msg) then return end
     if not role then return end
+    -- What the other player writes: only text, taken at once, so a guest still loading
+    -- reads it once it is there.
+    if require("chat").handle(msg) then return end
     -- The host saves the world for this guest now: what was kept from before is in it,
     -- and drops from before came once more (bench 2026-12-24: 3 parts twice after a rejoin).
     if msg[1] == "worldsnap" then
@@ -1322,8 +1325,11 @@ local function tick()
     if level == "Empty" then lastPosSent, posOffset, jitterPeak, posRelaxedAt = -100, nil, 0, nil posGap.lastRecv, posGap.lastSt = nil, nil end
     -- Freed with its world, but still held here and asked every frame on the title screen.
     if level == "Empty" then puppet, target, PP.helper, puppetOn, puppetPlaced = nil, nil, nil, false, nil end
-    if level == "Empty" then worldSince = nil posReady, posBuf = false, {} death.reset() inv.reset() build.reset() boat.reset() weather.reset() ocean.reset() swarms.reset() npc.reset() require("bear").reset() require("deckcarry").reset() loading.reset() boxes.reset() machines.reset() repair.reset() vehicles.reset() lamp.reset() phone.reset() voice.reset() paint.reset() gear.reset() zap.reset() drone.reset() mapicons.reset() terminals.reset() peerinv.reset() peerpower.reset() placed.reset() require("fornet").reset() hostlost.reset() require("alone").reset() return end
-    worldSince = worldSince or realTime()
+    if level == "Empty" then worldSince = nil posReady, posBuf = false, {} death.reset() inv.reset() build.reset() boat.reset() weather.reset() ocean.reset() swarms.reset() npc.reset() require("bear").reset() require("deckcarry").reset() loading.reset() boxes.reset() machines.reset() repair.reset() vehicles.reset() lamp.reset() phone.reset() voice.reset() paint.reset() gear.reset() zap.reset() drone.reset() mapicons.reset() terminals.reset() peerinv.reset() peerpower.reset() placed.reset() require("fornet").reset() hostlost.reset() require("alone").reset() require("chat").worldLeft() return end
+    if not worldSince then
+        worldSince = realTime()
+        require("chat").here()
+    end
     updateSettle()
     timed("rapportnot", reportstate.tick)
     if role == "guest" and level == "VoyageWorld2" then
@@ -1455,12 +1461,13 @@ require("modsync").onReady = function() lobby.guestReadyNow() end
 require("modsync").onDone = function() pcall(lobby.cancelJoin) end
 -- Back on the title screen after a session: the sync stops (a guest role left
 -- on would, among other things, stop the swarm spawners in a singleplayer world).
-lobby.onLeave = function() role = nil grafik.leave() mods.setRole(nil) require("options").forgetHost() require("modsync").forget() end
+lobby.onLeave = function() role = nil grafik.leave() mods.setRole(nil) require("options").forgetHost() require("modsync").forget() require("chat").reset() end
 lobby.onSendWorld = function() require("bear").peerJoined() props.peerJoined() power.reset() boat.peerJoined() machines.peerJoined() end
 -- A boat jump drags every cable on it: they are held still for a moment.
 boat.onJump = function() pcall(power.boatJump) end
 friends.init(net, log, lobby, ioName)
 hostlost.init(log, localPC, lobby)
+require("chat").init(net, lobby, localPC, realTime)
 menu.init(lobby, log, localPC, friends)
 death.init(log, localPC, function() return puppet end)
 pausemenu.init(log, localPC, lobby)

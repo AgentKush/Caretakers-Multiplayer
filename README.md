@@ -18,6 +18,10 @@ Get the latest version under [Releases](https://github.com/Bemno/Caretakers-Mult
 
 Start the game and click **Multiplayer**. Both players need the same version.
 
+## Text chat
+
+With the other player in your world, press **Enter**, write, and press **Enter** again to send; **Esc** closes the line without sending. Messages stand at the lower left for 12 seconds, and the last 8 are shown again while the line is open. Text size, background, time and plain white names are under **Multiplayer > Options**. What you write goes only to the other player, and is left out of the logs that a bug report brings along.
+
 ## Is it safe? What is in the download
 
 It's fair to be careful with a mod that ships an exe and a DLL. Here is everything in it, and how to check it yourself.

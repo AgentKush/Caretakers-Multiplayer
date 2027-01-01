@@ -15,6 +15,7 @@ local YES, NO = 1, 2
 
 local log, localPC, lobby
 local lastHeard = os.time()
+local met = false              -- heard at all since the title screen
 local shownPath                -- the dialog while it is up
 local answer                   -- set by the hook, acted on in tick
 local waiting = false          -- the guest chose to wait
@@ -26,10 +27,15 @@ end
 
 -- Every message from the other game counts as a sign of life.
 function M.heard()
-    lastHeard = os.time()
+    lastHeard, met = os.time(), true
 end
 
 function M.since() return os.time() - lastHeard end
+
+-- Is there another player to write to (chat.lua)? A host alone has heard nobody. Longer than
+-- LOST_SECONDS: a guest loading the world says only its name, every 30 s (lobby.lua).
+local THERE_SECONDS = 45
+function M.someoneThere() return met and M.since() < THERE_SECONDS end
 
 -- The host left on purpose.
 function M.hostBye()
@@ -37,7 +43,7 @@ function M.hostBye()
 end
 
 function M.reset()
-    lastHeard, answer, waiting = os.time(), nil, false
+    lastHeard, met, answer, waiting = os.time(), false, nil, false
     shownPath = nil
 end
 
@@ -94,11 +100,13 @@ function M.tick(settled)
         answer, shownPath = nil, nil
         if a == NO then
             log("värden borta: gästen avslutar")
+            pcall(function() require("chat").beforeTravel() end)
             pcall(function() require("UEHelpers").GetGameInstance():GotoInitialState() end)
             return
         end
         log("värden borta: gästen väntar, till titelskärmen och ansluter därifrån")
         lobby.rejoinFromTitle()
+        pcall(function() require("chat").beforeTravel() end)
         pcall(function() require("UEHelpers").GetGameInstance():GotoInitialState() end)
         return
     end
