@@ -5,6 +5,7 @@ import pathlib
 import re
 import sys
 import threading
+import time
 
 import pytest
 
@@ -48,6 +49,11 @@ function thing(cls, x, y, z, t)
     t.GetFullName = function() return cls .. " /Game/" .. cls end
     t.K2_GetActorLocation = function(s) return s.p end
     t.K2_GetComponentLocation = function(s) return s.p end
+    -- As the door in the game: its own place is a corner, its solid parts reach from there.
+    t.GetActorBounds = function(s, _, c, x)
+        local h = s.half or { 0, 0, 0 }
+        c.X, c.Y, c.Z, x.X, x.Y, x.Z = s.p.X, s.p.Y + h[2], s.p.Z + h[3], h[1], h[2], h[3]
+    end
     t.GetAttachParentActor = function(s) return s.on end
     t.K2_GetActorRotation = function() return { Pitch = 0, Yaw = 90, Roll = 0 } end
     return t
@@ -85,7 +91,8 @@ Coop.lobby = { role = function() return "host" end, world = function() return "R
 other = thing("BP_Puppet_C", 500, 0, 0)
 Coop.peers = { ids = function() return { 2 } end, location = function() return other.p end, puppet = function(n) return n == 2 and other or nil end,
     idOf = function(a) return a == other and 2 or nil end }
-StaticFindObject = function(p) return { path = p, IsValid = function() return true end } end
+StaticFindObject = function(p) return { path = p, IsValid = function() return true end,
+    IsA = function() return p:find("%.DA_") ~= nil end, GetFullName = function() return "VoyageItem " .. p end } end
 LoadAsset = function() end
 hat = thing("BP_Headlight_C", 0, 0, 150, { key = "i3", on = thing("BP_FirstPersonCharacter_New_C", 0, 0, 90) })
 spawner = thing("BP_Spawner_C", 0, 0, 150, { key = "i4", on = thing("VoyageCameraFollowingActor", 0, 0, 150) })
@@ -165,12 +172,34 @@ def test_near_lists_things_but_no_players_nor_what_they_wear(world):
     assert ask(world, "near", radius=1)["value"] == {"found": 0, "list": []}
 
 
+def test_goto_stands_before_the_middle_of_a_wide_thing_and_turns_to_it(world):
+    world.run("""switch.half = { 55, 400, 225 }
+        StaticFindObject = function(p) return { path = p, IsValid = function() return true end,
+            TeleportPlayerWhenLoaded = function(_, who, to, r) view = r return { Activate = function() who.p = to end } end } end
+        pc.PlayerCameraManager.GetCameraLocation = function() return { X = pawn.p.X, Y = pawn.p.Y, Z = pawn.p.Z + 50 } end""")
+    assert ask(world, "goto", at="i1")["value"]["at"] == {"x": 350, "y": 400, "z": 190}
+    assert abs(abs(world.eval("view.Yaw")) - 180) < 1
+    assert ask(world, "goto", at="i1", side=90)["value"]["at"] == {"x": 200, "y": 890, "z": 190}
+    assert ask(world, "goto", at="1000,0,90")["value"]["at"]["x"] == 1000
+    assert round(world.eval("view.Yaw")) == -90     # a plain place turns nobody
+
+
 def test_use_turns_there_and_holds_as_long_as_the_thing_wants(world):
     v = ask(world, "use", at="i1")["value"]
     assert v["accepted"] is True and v["used"]["key"] == "i1"
     press, release = (world.eval(f"calls[{i}]") for i in (1, 2))
     assert press.startswith("press 0") and float(release.split()[-1]) - float(press.split()[-1]) >= 0.7
     assert world.eval("view.Pitch") < 0     # down from the eyes to the switch
+
+
+def test_use_tries_the_other_part_when_the_game_refuses_one(world):
+    world.run("""switch.half = { 55, 400, 225 }
+        local box = part(switch, "BoxComponent", { name = "Box" })
+        detector.GetHoverReference = function() return view.Yaw > 50 and box or mesh end
+        detector.OnInteractStart = function() calls[#calls + 1] = "press" return view.Yaw > 50 end""")
+    v = ask(world, "use", at="i1")["value"]
+    assert v["accepted"] is True and v["used"]["part"] == "Box"
+    assert world.eval("#calls") == 4    # each part pressed once, each press let go
 
 
 def test_use_presses_nothing_on_the_wrong_thing(world):
@@ -196,6 +225,10 @@ def test_walk_arrives_or_says_it_is_stuck(world):
 
 def test_give_save_and_chat(world):
     assert ask(world, "give", item="/Game/DA_Bolt.DA_Bolt", count=2)["value"] == {"before": 3, "now": 5}
+    # A package instead of the item crashed the game.
+    world.run('package.loaded.power.NP.receiveGive = function(m) given = m[3] bolts = bolts + m[4] end')
+    assert ask(world, "give", item="/Game/DA_Bolt")["ok"] and world.eval("given") == "/Game/DA_Bolt.DA_Bolt"
+    assert ask(world, "give", item="/Game/BP_Box.BP_Box")["value"] == "not an item: /Game/BP_Box.BP_Box"
     assert ask(world, "save")["value"] == {"saved": "RigTest"}
     world.run('saves = "failed"')
     assert ask(world, "save")["ok"] is False
@@ -208,6 +241,8 @@ def test_what_goes_wrong_is_an_answer(world):
                           ("lua", {"code": "return { f = function() end }"})):
         a = ask(world, command, **args)
         assert a["ok"] is False and isinstance(a["value"], str) and a["value"], (command, a)
+    late = "local r = ... r.C.later(500, function() r.C.answer({ at = 7 }) end) return r.C.answer"
+    assert ask(world, "lua", code=late)["value"] == {"at": 7}
     assert ask(world, "lua", code="local r = ... return { n = #r.C.around({ radius = 50 }) }")["value"] == {"n": 2}
 
 
@@ -261,6 +296,22 @@ def test_refusals_lua_errors_and_silence_are_errors(one):
     with pytest.raises(rig.RigError, match="did not take it"):
         one.do("state", timeout=-2.9)
     assert not (one.io / "cmd.lua").exists()
+
+
+def test_a_crashed_game_is_said_at_once_and_why(one, tmp_path, monkeypatch):
+    monkeypatch.setattr(rig, "saved_dir", lambda: tmp_path)
+    (one.io / "rig.pid").write_text("4")
+    monkeypatch.setattr(rig.subprocess, "run", lambda c, **k: type("R", (), {"stdout": f'"{rig.EXE}","4","Console"'}))
+    one.check_alive()
+    monkeypatch.setattr(rig.subprocess, "run", lambda c, **k: type("R", (), {"stdout": "INFO: none"}))
+    for name, io in (("a", "righost"), ("b", "rigguest1")):
+        report = tmp_path / "Crashes" / name / "CrashContext.runtime-xml"
+        report.parent.mkdir(parents=True)
+        report.write_text(f"<ErrorMessage>fault {name}</ErrorMessage><CommandLine>-coopIo={io} -windowed</CommandLine>")
+    began = time.monotonic()
+    with pytest.raises(rig.RigError, match="the game is gone, crashed: fault b"):
+        one.do("state", timeout=30)
+    assert time.monotonic() - began < 5 and not (one.io / "cmd.lua").exists()
 
 
 def test_wrong_commands_never_reach_the_game(one):
@@ -340,6 +391,16 @@ def test_start_plays_in_a_copy_and_stop_leaves_everything_as_it_was(pc):
     assert files(saved)["CoopWorlds/RigTest.sav"] == "played"
     assert rig.stop()["worlds_missing_since_start"] == []
     assert files(saved) == before and not (folder / "steam_appid.txt").exists()
+
+
+def test_continue_is_put_back_when_a_guest_closed_last(pc):
+    saved, _, _ = pc
+    account = saved / "SaveGames" / "123" / "Account.sav"
+    was = account.read_text()
+    rig.start("Slot1", 1)
+    account.write_text("LastGame Coop/_client")
+    rig.stop()
+    assert account.read_text() == was
 
 
 def test_an_account_file_played_on_since_stays(pc):

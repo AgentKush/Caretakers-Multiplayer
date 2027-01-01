@@ -35,7 +35,7 @@ py -3.13 bench\rig.py <who> <command> name=value name=value
 |---|---|
 | know where I am, what I carry, whom I see | `state` |
 | list objects around me | `near radius=10` (also `class=<part of the name>`, `at=<place>`) |
-| go somewhere | `goto at=<place>` (beside a key; `side=90`, `180` or `270`: another side of it) |
+| go somewhere | `goto at=<place>` (a key: you stand before it, turned to it; `side=0`, `90`, `180` or `270`: another side of it) |
 | walk in a straight line | `walk at=<place>` (`arrived: false`: something is in the way) |
 | look at something | `look at=<key>` |
 | list what the use key works on | `usable radius=5` |

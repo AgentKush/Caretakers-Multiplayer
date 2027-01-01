@@ -45,7 +45,7 @@ Your worlds and singleplayer saves are copied to `bench\.rig\saves-<time>` first
 
 ## How it answers
 
-Every command prints JSON. Exit code 0: done. 1: refused or failed (`{"error": "..."}`), or `compare` found a difference.
+Every command prints JSON. Exit code 0: done. 1: refused or failed (`{"error": "..."}`), or `compare` found a difference. A copy that crashed is named within a second or two, with the error and the folder of the game's crash report; `save` at the host, then `start` without a world brings all of them back.
 
 `<who>` is `host`, `guest` (or `guest1`), `guest2` and so on. Any other name is taken as the io folder of a game you started yourself: `main` is the normal one. Commands that change something change your real world there.
 
@@ -62,7 +62,7 @@ Places are `x,y,z` in the game's centimetres. Wherever a place fits, a **key** o
 | `usable` | `radius` (5 m) `limit` | parts the use key works on |
 | `sockets` | `radius` (10 m) `free=true` `fits=<socket>` `limit` | cable sockets; `fits`: those that go with that one |
 | `cables` | `radius` (30 m) `limit` | cables and where their ends sit |
-| `goto` | `at` `side` (0, 90, 180, 270) `yaw` | teleports once the ground there is loaded; for a key: beside it, on that side |
+| `goto` | `at` `side` (0, 90, 180, 270) `yaw` | teleports once the ground there is loaded; for a key: before its middle, turned to it; without `side` before its broad side |
 | `walk` | `at` `within` (0.6 m) | on foot in a straight line; `arrived: false` when stuck |
 | `look` | `at`, or `yaw` `pitch` | turns, says what is under the crosshair then |
 | `use` | `at` `part` `index` `hold` | the use key, from close by; `accepted: false` when the game refuses |
@@ -74,7 +74,7 @@ Places are `x,y,z` in the game's centimetres. Wherever a place fits, a **key** o
 | `plug` | `key` `socket` | puts the loose end in |
 | `chat` | `text` | says something to the others |
 | `save` | | host: saves the world |
-| `lua` | `file` | runs a Lua file in the game; what it returns is the answer |
+| `lua` | `file` | runs a Lua file in the game; what it returns is the answer; one that takes time: see `C.lua` in `rig.lua` |
 | `log` | `grep` `lines` (40) | the last lines of this game's mod log |
 
 Items are named by their asset path, as `state` lists them, for example `/Game/Data/Assets/Modules/DA_Item_Module_LargeBattery.DA_Item_Module_LargeBattery`.

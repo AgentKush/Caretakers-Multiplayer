@@ -128,6 +128,7 @@ class Game:
             raise RigError(f"{self.who}: no such game ({self.io} is missing)")
         cmd, reply, no = self.io / "cmd.lua", self.io / "reply.txt", time.time_ns()
         if cmd.exists():
+            self.check_alive()
             raise RigError(f"{self.who}: a command is still waiting, or the game is not running ({cmd})")
         reply.unlink(missing_ok=True)
         new = self.io / "cmd.lua.new"
@@ -136,9 +137,12 @@ class Game:
                        + f"\nRIG.run({lua_text(str(no))}, {lua_text(command)}, {lua_text(text)})\n", encoding="utf-8")
         new.replace(cmd)
         # A little longer than the game waits, so its own word comes first.
-        end = time.monotonic() + timeout + 3
+        end, look = time.monotonic() + timeout + 3, time.monotonic() + 1
         while time.monotonic() < end:
             answer = self._answer(reply, str(no))
+            if not answer and time.monotonic() > look:
+                self.check_alive()
+                look = time.monotonic() + 1
             if answer:
                 if answer["ok"]:
                     return answer.get("value")
@@ -147,6 +151,24 @@ class Game:
         taken = not cmd.exists()
         cmd.unlink(missing_ok=True)
         raise RigError(f"{self.who}: {command}: no answer in {timeout} s" + ("" if taken else ", the game did not take it (not running, or loading)"))
+
+    def check_alive(self):
+        """RigError with what the game's crash report says when this copy is gone. Knows only
+        the copies launch() started."""
+        try:
+            pid, since = (self.io / "rig.pid").read_text(), (self.io / "rig.pid").stat().st_mtime
+        except OSError:
+            return
+        if f'"{pid}"' in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace").stdout:
+            return
+        why = "no crash report"
+        for f in (saved_dir() / "Crashes").glob("*/CrashContext.runtime-xml"):
+            text = f.read_text(encoding="utf-8", errors="replace")
+            said = re.search(r"<ErrorMessage>([^<]*)", text)
+            if f.stat().st_mtime >= since and f"-coopIo={self.io_name} " in text and said:
+                why = f"crashed: {said[1]} ({f.parent})"
+        (self.io / "cmd.lua").unlink(missing_ok=True)
+        raise RigError(f"{self.who}: the game is gone, {why}. Start again with: rig.py start")
 
     def _answer(self, reply, no):
         try:
@@ -179,6 +201,7 @@ class Game:
         while time.monotonic() < end:
             if self.log_path.exists() and self.log(pattern):
                 return
+            self.check_alive()
             time.sleep(0.5)
         raise RigError(f"{self.who}: no '{pattern}' in {self.log_path.name} after {seconds} s")
 
@@ -312,7 +335,8 @@ def prepare(game, mod):
 
 def launch(game, folder):
     prepare(game, folder)
-    subprocess.Popen([str(folder / EXE), f"-coopIo={game.io_name}", "-windowed", "-ResX=1280", "-ResY=720"], cwd=folder)
+    p = subprocess.Popen([str(folder / EXE), f"-coopIo={game.io_name}", "-windowed", "-ResX=1280", "-ResY=720"], cwd=folder)
+    (game.io / "rig.pid").write_text(str(p.pid))
     game.wait_log(r"level: .*-> Empty", 120)
     end = time.monotonic() + 30
     while not (game.io / "coopnet.alive").exists():
@@ -386,10 +410,11 @@ def stop():
         if of_rig(re.sub(r"_\d{4}-\d\d-\d\d_[\d_]+$", "", f.stem)):
             f.unlink()
     # The account file names the last game, for Continue on the title screen: as it was.
-    # Not when you have played since, then it names another world.
+    # Not when you have played since, then it names another world. The guest's copy is
+    # named when a guest was the last to close.
     for old in pathlib.Path(session["backup"], "SaveGames").glob("*/Account.sav"):
         now = saved / "SaveGames" / old.parent.name / old.name
-        if now.exists() and WORLD.encode() in now.read_bytes():
+        if now.exists() and any(n in now.read_bytes() for n in (WORLD.encode(), b"_client")):
             shutil.copy2(old, now)
     missing = sorted(n for n in before - set(worlds(saved)) if not of_rig(n))
     SESSION.unlink()

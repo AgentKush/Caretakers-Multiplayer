@@ -110,6 +110,9 @@ local function holdTime(h)
 end
 
 local function asset(path)
+    path = tostring(path or "")
+    -- Without the name after the dot it is the package that is found, and the game crashes on one.
+    if not path:find("%.[^/]*$") then path = path .. "." .. (path:match("[^/]+$") or "") end
     local o = StaticFindObject(path)
     if not alive(o) then
         pcall(LoadAsset, path)
@@ -118,12 +121,33 @@ local function asset(path)
     if not alive(o) then fail("no such asset: %s", path) end
     return o
 end
+local function itemAt(path)
+    local o = asset(path)
+    if not o:IsA(class("/Script/Voyage.VoyageItem")) then fail("not an item: %s", tostring(path)) end
+    return o
+end
 
 local function face(pc, from, to)
     local dx, dy, dz = to.X - from.X, to.Y - from.Y, to.Z - from.Z
     pc:SetControlRotation({ Pitch = math.deg(math.atan(dz, math.sqrt(dx * dx + dy * dy))), Yaw = math.deg(math.atan(dy, dx)), Roll = 0 })
 end
 local function eyes(pc) return pc.PlayerCameraManager:GetCameraLocation() end
+
+-- The middle of a thing's solid parts and their half size. Its own place can be a corner:
+-- a double door's is 4 m beside the door, in the wall.
+local function middle(o)
+    local c, x = {}, {}
+    o:GetActorBounds(true, c, x, false)
+    c, x = c.X and c or c.Origin, x.X and x or x.BoxExtent
+    if not (c and x) or x.X + x.Y + x.Z == 0 then return o:K2_GetActorLocation(), { X = 0, Y = 0, Z = 0 } end
+    return c, x
+end
+
+-- Where to look at a thing: its middle, at the height of the eyes as far as it goes.
+local function front(o, from)
+    local c, x = middle(o)
+    return { X = c.X, Y = c.Y, Z = math.max(c.Z - x.Z, math.min(c.Z + x.Z, from.Z)) }
+end
 
 -- Worn or held by a player, or one of the game's spawners that go with the camera.
 local function carried(o)
@@ -261,21 +285,30 @@ end
 -- The game's own teleport: waits until the ground there is loaded.
 C["goto"] = function(a)
     local pawn, pc = me()
-    local to = spot(a.at)
-    -- Beside the thing, not into it.
-    if not tostring(a.at):find(",", 1, true) then
-        local r = math.rad(a.side or 0)
-        to = { X = to.X + 150 * math.cos(r), Y = to.Y + 150 * math.sin(r), Z = to.Z + 100 }
+    local to, thing = spot(a.at)
+    local yaw = a.yaw or pc:GetControlRotation().Yaw
+    -- Before the thing, not in it, and turned to it; without a side before the broad one.
+    if thing then
+        local c, x = middle(thing)
+        local r = math.rad(a.side or (x.Y < x.X and 90 or 0))
+        local dx, dy = math.cos(r), math.sin(r)
+        local d = math.max(150, math.abs(dx) * x.X + math.abs(dy) * x.Y + 90)
+        to, yaw = { X = c.X + d * dx, Y = c.Y + d * dy, Z = to.Z + 100 }, a.yaw or math.deg(r) + 180
     end
     local act = class("/Script/Voyage.Default__VoyageTeleportAsyncAction"):TeleportPlayerWhenLoaded(pawn, to,
-        { Pitch = 0, Yaw = a.yaw or pc:GetControlRotation().Yaw, Roll = 0 }, 40.0, false)
+        { Pitch = 0, Yaw = yaw, Roll = 0 }, 40.0, false)
     act:Activate()
     local t0, from = os.clock(), pawn:K2_GetActorLocation()
     from = { X = from.X, Y = from.Y, Z = from.Z }
     local function look()
         local l = me():K2_GetActorLocation()
         -- A short way is near the goal before it has begun.
-        if away(l, to) < 300 and (away(l, from) > 20 or os.clock() - t0 > 1.5) then return finish(true, { at = xyz(l) }) end
+        if away(l, to) < 300 and (away(l, from) > 20 or os.clock() - t0 > 1.5) then
+            local _, pc2 = me()
+            -- From the body: the camera is still at the old place.
+            if thing and not a.yaw and alive(thing) then face(pc2, l, front(thing, l)) end
+            return finish(true, { at = xyz(l) })
+        end
         if os.clock() - t0 > 45 then fail("not arrived after 45 s, still at %.0f,%.0f,%.0f", l.X, l.Y, l.Z) end
         later(200, look)
     end
@@ -316,10 +349,15 @@ end
 -- The use key on what is under the crosshair. With at the player turns there first and
 -- nothing is pressed when something else is in the way.
 function C.use(a)
-    local function press(seen, h)
+    -- again: what to do when the game refuses, if there is another part to try.
+    local function press(seen, h, again)
         local hold = math.max(a.hold or 0, holdTime(h) + 0.2)
         -- False: the game says it cannot be used now.
         local took = detector((me())):OnInteractStart(a.index or 0)
+        if took ~= true and again then
+            detector((me())):OnInteractRelease()
+            return again()
+        end
         later(hold * 1000, function()
             detector((me())):OnInteractRelease()
             finish(true, { used = seen, accepted = took == true })
@@ -341,16 +379,27 @@ function C.use(a)
     if not aim then fail("nothing to use on %s%s", a.at, a.part and " called " .. a.part or "") end
     -- Its own place is often inside the thing it sits on: a little around it as well.
     local l, want, tries, last = aim:K2_GetComponentLocation(), o:GetAddress(), 0, nil
+    local _, pcNow = me()
+    local f = front(o, eyes(pcNow))
     local offsets = { { 0, 0, 0 }, { 0, 0, 10 }, { 0, 0, -10 }, { 10, 0, 0 }, { -10, 0, 0 }, { 0, 10, 0 }, { 0, -10, 0 }, { 0, 0, 25 }, { 0, 0, -25 }, { 0, 0, 50 } }
+    if not a.part then offsets[#offsets + 1] = { f.X - l.X, f.Y - l.Y, f.Z - l.Z } end
+    local refused, no = {}, nil
     local function try()
         if tries > 0 then
             local h, seen = hover((me()))
-            if h and h:GetOwner():GetAddress() == want then return press(seen, h) end
+            if h and h:GetOwner():GetAddress() == want then
+                if not refused[seen.part] then
+                    refused[seen.part], no = true, seen
+                    return press(seen, h, try)
+                end
+                seen = nil
+            end
             last = seen or last
         end
         tries = tries + 1
         local d = offsets[tries]
         if not d then
+            if no then return finish(true, { used = no, accepted = false }) end
             if last then fail("something is in the way: %s %s; try another side (goto side=90, 180, 270)", last.class, last.key) end
             fail("nothing to use under the crosshair (too far away?)")
         end
@@ -363,18 +412,28 @@ end
 
 function C.give(a)
     local _, pc = me()
-    local item = asset(a.item)
+    local item = itemAt(a.item)
     local inv = pc:GetInventoryComponent(PLAYER_INVENTORY)
     local before = inv:GetNumItems(item)
-    NP.receiveGive({ "give", nil, a.item, a.count or 1 })
+    NP.receiveGive({ "give", nil, pathOf(item), a.count or 1 })
     finish(true, { before = before, now = inv:GetNumItems(item) })
 end
 
 -- A blueprint by the game's own fabricator, and with finish (the default) the parts put in
 -- and the building done at once. Free of charge.
+-- The hull of the boat a place is on: what the player puts on a deck hangs on it.
+local function hullAt(l)
+    local b = require("props").boatAt(l)
+    for _, e in ipairs(b and b:K2_GetComponentsByClass(class("/Script/Engine.PrimitiveComponent")) or {}) do
+        local okG, c = pcall(function() return e:get() end)
+        c = (okG and c) or e
+        if name(c) == "VehicleMesh" then return c end
+    end
+end
+
 function C.build(a)
     local pawn, pc = me()
-    local item, factory = asset(a.item), asset(FACTORY .. "_C")
+    local item, factory = itemAt(a.item), asset(FACTORY .. "_C")
     local at, yaw = a.at and spot(a.at), a.yaw or 0
     if not at then
         local l, r = pawn:K2_GetActorLocation(), math.rad(pc:GetControlRotation().Yaw)
@@ -385,7 +444,7 @@ function C.build(a)
     native.made(made)
     local half = math.rad(yaw) / 2
     local fab = native.first("VoyageEffectSubsystem"):Fabricate(pawn, item,
-        { Translation = at, Rotation = { X = 0, Y = 0, Z = math.sin(half), W = math.cos(half) }, Scale3D = { X = 1, Y = 1, Z = 1 } }, nil, factory)
+        { Translation = at, Rotation = { X = 0, Y = 0, Z = math.sin(half), W = math.cos(half) }, Scale3D = { X = 1, Y = 1, Z = 1 } }, hullAt(at), factory)
     if not alive(fab) then fail("the game placed no blueprint") end
     local held = native.hold(fab)
     if a.finish == false then
@@ -552,14 +611,18 @@ end
 function C.join(a) finish(true, { joining = Coop.lobby.joinIp(a.address) }) end
 
 -- A Lua file of your own: what it returns is the answer. RIG.C has the commands' helpers.
+-- One that takes time returns RIG.C.answer and calls it with the value once it has it,
+-- from a RIG.C.later(ms, fn).
 function C.lua(a)
     local fn, err = load(a.code, "=" .. (a.file or "lua"))
     if not fn then fail("%s", err) end
     local v = fn(RIG)
+    if v == RIG.C.answer then return end
     finish(true, type(v) == "table" and v or v ~= nil and tostring(v) or nil)
 end
 
-RIG.C = { me = me, find = find, spot = spot, socket = socket, cable = cableOf, around = around, key = power.keyOf }
+RIG.C = { me = me, find = find, spot = spot, socket = socket, cable = cableOf, around = around, key = power.keyOf,
+    hover = hover, detector = detector, later = later, answer = function(v) finish(true, v) end }
 function RIG.run(no, command, text)
     id = no
     guard(function()
