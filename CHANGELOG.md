@@ -59,6 +59,8 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A removal could take another kind of thing that had the same number in this game: what it is now goes along and is checked.
 - Crates and furniture of the boat were removed for the others when the boat loaded again for one player.
 - Loot of an area that loaded around a player was taken for dropped by them and appeared twice for the others.
+- A stack of machines (batteries, tanks) dropped from the inventory: only what fell out in the first 4 seconds reached the others.
+- Something put down could be missing for the others when their game had just given the same number to a thing of its own.
 - With three players taking the same item at once, two could keep it.
 - A charged battery or fuelled backpack came out of a shared box empty (not seen in the game yet).
 

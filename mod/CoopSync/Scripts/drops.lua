@@ -1409,6 +1409,30 @@ local function hearHanded()
     log.debug("drop sync: %d of %d calls for a thing put down are heard", n, #HANDED)
 end
 
+-- The menu's "drop" is one call for the whole stack; the player's output then throws the
+-- pieces out one by one, ten a second, each with this call. With the first call alone only
+-- the modules of the first 4 s were sent, 394 of 501 batteries were not (2027-01-01).
+-- Machines have the same output: theirs is no word about the player.
+local OUTPUT_FN = "/Game/Blueprints/Fabrication/BP_Physical_Inventory_Output.BP_Physical_Inventory_Output_C:DropItem"
+local OUTPUT_EVERY = 10               -- s between tries while the class is not loaded
+local outputAt, outputHeard, outputTry = nil, false, -100
+local function thrownOut(output)
+    local pawn, owner = localPC().Pawn, output:GetOwner()
+    if pawn and pawn:IsValid() and owner and owner:IsValid() and owner:GetAddress() == pawn:GetAddress() then M.handed() end
+end
+local function hearOutput()
+    if outputHeard or now() - outputTry < OUTPUT_EVERY or not native.hooks() then return end
+    outputTry = now()
+    local f = StaticFindObject(OUTPUT_FN)
+    if not (f and f:IsValid()) then return end
+    -- Loaded anew with another world, it may be at another place.
+    local addr = f:GetAddress()
+    if outputAt == addr or native.onCall(OUTPUT_FN, thrownOut) then
+        outputAt, outputHeard = addr, true
+        log.debug("drop sync: each piece the player's output throws out is heard")
+    end
+end
+
 local function arm()
     if hooked then return end
     hooked = true
@@ -1431,6 +1455,8 @@ function M.tick()
     worldSince = worldSince or now()
     if now() - worldSince < ARM_AFTER then return end
     arm()
+    local okH, errH = pcall(hearOutput)
+    if not okH then log.error("drop sync (output): %s", tostring(errH)) end
     if not loaded and not held then loaded, queue = true, {} end
     noteCrafting()
     local q = queue
@@ -1715,6 +1741,7 @@ M.spawnQueue = function() return spawnQueue end
 function M.reset()
     loaded, held = false, false
     worldSince, lastCrafting, lastMachineDrop, handedAt = nil, -100, -100, -100
+    outputHeard, outputTry = false, -100
     M.LOOSE.list, M.LOOSE.places, M.LOOSE.lifted, M.LOOSE.lookAt = {}, {}, {}, -100
     -- The handles of the copies still waiting go back to the DLL.
     for _, w in ipairs(waiting) do native.release(w.h) end

@@ -826,6 +826,25 @@ def test_one_the_receiver_has_from_the_save_is_named_not_made(g):
     assert g.eval("#SPAWNED") == 0 and g.eval('ALIAS["h77"]') == "77"
 
 
+def test_a_new_thing_here_with_the_same_number_is_another_one(g):
+    """Two games number new things alike: 22 of 320 dropped batteries were taken for
+    one the receiver had just dropped and never made there (2027-01-01)."""
+    g.run("placed.tick()")                                      # the save's largest number is known from here on
+    g.run('c = actor("BP_Module_BatteryLarge_C") c.pc.PersistentUniqueId = 77 BYID["77"] = c.pc KEYS["i555"] = BOAT')
+    g.run('c.pc.PersistentUniqueIdRuntime = SUB.SavedLargestRuntimeId + 5')
+    g.run('NEXT_ACTOR = actor("BP_MountedCable_Electric_C") NEXT_ACTOR.pc.PersistentUniqueId = 78')
+    g.run('placed.handle(%s)' % _plc(wire="h77", raw="77"))
+    assert g.eval("#SPAWNED") == 1 and g.eval('ALIAS["h77"]') == "78"
+
+
+def test_what_is_left_of_a_thing_that_is_gone_is_not_the_same_one(g):
+    g.run('c = actor("BP_MountedCable_Electric_C") c.pc.PersistentUniqueId = 77 BYID["77"] = c.pc KEYS["i555"] = BOAT')
+    g.run('function c.pc:GetOwner() return { IsValid = function() return false end } end')
+    g.run('NEXT_ACTOR = actor("BP_MountedCable_Electric_C") NEXT_ACTOR.pc.PersistentUniqueId = 78')
+    g.run('placed.handle(%s)' % _plc(wire="h77", raw="77"))
+    assert g.eval("#SPAWNED") == 1 and g.eval('ALIAS["h77"]') == "78"
+
+
 def test_one_known_here_by_its_name_is_replaced_not_doubled(g):
     g.run('old = actor("BP_MountedCable_Electric_C") old.pc.PersistentUniqueId = 66 BYID["h-5"] = old.pc KEYS["i555"] = BOAT')
     g.run('NEXT_ACTOR = actor("BP_MountedCable_Electric_C") NEXT_ACTOR.pc.PersistentUniqueId = 77')

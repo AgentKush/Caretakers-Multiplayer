@@ -982,10 +982,13 @@ onPlaced = function(msg, w)
     -- Tried again every second: then only what the index has (a miss that
     -- looks itself goes through every save component).
     local find = w and props.findById or props.findByIdNow
-    -- The same thing from the save here: named, not made again.
+    -- The same thing from the save here: named, not made again. Only one that is from the
+    -- save: games give new things the same numbers, and another player's battery was taken
+    -- for the one this player had just dropped (22 of 320, two copies on one PC, 2027-01-01).
     if not byWire[wire] and raw and raw ~= wire and not copies[raw] then
         local same = find(raw)
-        if same and same:IsValid() then
+        local thing = same and same:IsValid() and same:GetOwner()
+        if thing and thing:IsValid() and M.fromSave(thing) ~= false then
             props.alias(wire, raw, same)
             log.debug("placed: %s %s is %s here already", path, wire, raw)
             return

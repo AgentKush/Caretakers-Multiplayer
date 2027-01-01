@@ -128,6 +128,46 @@ def test_a_module_at_a_blueprint_is_left_to_build(game):
     assert game.eval('#taken') == 0
 
 
+OUTPUT = '''
+pressed = {}
+package.loaded.native.hooks = function() return true end
+package.loaded.native.onCall = function(path, fn) pressed[#pressed + 1] = path hear = fn return true end
+outputFn = obj({ GetAddress = function() return 4711 end })
+objects["/Game/Blueprints/Fabrication/BP_Physical_Inventory_Output.BP_Physical_Inventory_Output_C:DropItem"] = outputFn
+pawn.GetAddress = function() return 8 end
+ticks(210)
+function throws(addr) hear({ GetOwner = function() return obj({ GetAddress = function() return addr end }) end }) end
+'''
+
+
+def test_every_module_of_a_dropped_stack_is_sent(game):
+    """One call for the stack, a call for each piece: 394 of 501 batteries were not sent (2027-01-01)."""
+    game.run(KINDS + OUTPUT)
+    game.run('''drops.handed()
+        for i = 1, 20 do
+            clock = clock + 1 throws(8)
+            begin(thing("BP_Module_BatteryLarge_C" .. i, 100, { saved = NEW, module = true, stands = true })) ticks(2)
+        end''')
+    assert game.eval('#taken') == 20
+    assert _errors(game) == []
+
+
+def test_what_a_machine_throws_out_is_not_the_players_word(game):
+    game.run(KINDS + OUTPUT)
+    game.run('clock = clock + 30 throws(9)')
+    game.run('begin(thing("BP_Module_BatteryLarge_C", 100, { saved = NEW, module = true, stands = true })) ticks(60)')
+    assert game.eval('#taken') == 0
+
+
+def test_the_output_is_hooked_once_and_again_where_it_was_loaded_anew(game):
+    game.run(KINDS + OUTPUT)
+    count = '(function() local n = 0 for _, p in ipairs(pressed) do if p:find("DropItem", 1, true) then n = n + 1 end end return n end)()'
+    game.run('ticks(60) drops.reset() ticks(200)')
+    assert game.eval(count) == 1
+    game.run('outputFn.GetAddress = function() return 4712 end drops.reset() ticks(200)')
+    assert game.eval(count) == 2
+
+
 BIG = '''
     big = looseItem("Container", IRON, 900)
     function big:GetActorBounds(_, o, e) o.X, o.Y, o.Z, e.X, e.Y, e.Z = 700, 0, 0, 600, 120, 130 end
