@@ -403,6 +403,18 @@ def test_mouse_button_changes_reach_lua(tmp_path):
     b.link.sock.close()
 
 
+def test_esc_key_changes_reach_lua(tmp_path):
+    d = tmp_path / "m"
+    d.mkdir()
+    b = coopnet.Bridge(str(d), coopnet.UdpLink(47133, "127.0.0.1:47134"), str(tmp_path / "save"))
+    states = iter([False, True, True, False])
+    b.mouse_down, b.esc_down = lambda: False, lambda: next(states)
+    for _ in range(4):
+        b.step()
+    assert _in(b).splitlines() == ["mouse|0|esc|1", "mouse|0|esc|0"]
+    b.link.sock.close()
+
+
 def test_friend_status_over_udp(tmp_path):
     a, b = _pair(tmp_path)
     _lua(a, "steam|1|approved|udp:47102")
