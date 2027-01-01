@@ -293,6 +293,19 @@ py -3.13 bench\bots.py 3
 
 The number is how many bots (1 to 7). They join the host on this PC; `--host <ip>` joins one on another PC. They report the game's mod list, found through Steam (`--mods <mods.txt>` names another), `--seconds` makes them leave after a while, Ctrl+C makes them leave at once. Everything they write goes to a temp folder (`--keep` keeps it for the logs); your saves and logs are not touched.
 
+### Test with real copies of the game
+
+`bench\rig.py` runs a host and guests as real copies of the game on one PC, in a copy of one of your worlds, and lets you, a script or an AI tell each of them what to do: walk, use, build, plug cables, chat. `compare` lists what differs between the two games.
+
+```
+py -3.13 bench\rig.py start Slot3
+py -3.13 bench\rig.py guest state
+py -3.13 bench\rig.py compare radius=20
+py -3.13 bench\rig.py stop
+```
+
+Your PC has to run the game twice at the same time. Close your own game first. All commands and the limits are in [bench/README.md](bench/README.md).
+
 ## License
 
 This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.

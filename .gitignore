@@ -10,3 +10,6 @@ mod/CoopSync/dlls/
 mod/CoopSync/Scripts/release.lua
 mod/CoopSync/Scripts/buildid.lua
 mod/CoopSync/files.txt
+
+# bench/rig.py: copies of your saves, never in the repo
+bench/.rig/
