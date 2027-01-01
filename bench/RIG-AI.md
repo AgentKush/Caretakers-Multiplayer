@@ -41,8 +41,8 @@ py -3.13 bench\rig.py <who> <command> name=value name=value
 | list what the use key works on | `usable radius=5` |
 | press the use key on something | first `goto at=<key>`, then `use at=<key>`; `accepted: true`: the game took it. "Something is in the way": go to another side |
 | put an item into my inventory | `give item=<item> count=1` |
-| build something | `build item=<item>` (the answer has the new key). It is built 2.5 metres in front of you. "Something in the way": go to another place or `look yaw=<other angle>`, then build again |
-| take something apart | `dismantle key=<key>` (stand beside it). Large things leave a new object behind: look for it in both games |
+| build something | `build item=<item>` (the answer has the new key). It is built where you look, about 2.5 metres in front of you. "The blueprint is red here": the game does not allow it, go to another free place on the floor or `look yaw=<other angle>`, then build again |
+| take something apart | `dismantle key=<key>` (stand beside it). Its parts fly out and into the inventory; what does not fit stays on the ground: look for it in both games |
 | list free cable sockets | `sockets radius=10 free=true` |
 | list sockets that go with one | `sockets fits=<socket> free=true` |
 | lay a cable | `cable a=<socket> b=<socket> kind=Electric` (or Data, Water, Petrol, Oxygen) |

@@ -419,35 +419,44 @@ function C.give(a)
     finish(true, { before = before, now = inv:GetNumItems(item) })
 end
 
--- A blueprint by the game's own fabricator, and with finish (the default) the parts put in
--- and the building done at once. Free of charge.
--- The hull of the boat a place is on: what the player puts on a deck hangs on it.
-local function hullAt(l)
-    local b = require("props").boatAt(l)
-    for _, e in ipairs(b and b:K2_GetComponentsByClass(class("/Script/Engine.PrimitiveComponent")) or {}) do
-        local okG, c = pcall(function() return e:get() end)
-        c = (okG and c) or e
-        if name(c) == "VehicleMesh" then return c end
-    end
-end
-
-function C.build(a)
+-- Where and whether a thing can be built is the game's own preview's word: it is put up, the crosshair turned to the
+-- place, and only a blue one is built, where it stands and on what it stands.
+local function preview(item, where, yaw, go)
     local pawn, pc = me()
-    local item, factory = itemAt(a.item), asset(FACTORY .. "_C")
-    local at, yaw = a.at and spot(a.at), a.yaw or 0
+    local p = pawn.LocationFabricatorPlacementComponent
+    if not (p and alive(p)) then fail("no blueprint can be placed from here") end
+    local at = where and spot(where)
     if not at then
         local l, r = pawn:K2_GetActorLocation(), math.rad(pc:GetControlRotation().Yaw)
-        at = { X = l.X + 250 * math.cos(r), Y = l.Y + 250 * math.sin(r), Z = l.Z - pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() + 10 }
+        at = { X = l.X + 250 * math.cos(r), Y = l.Y + 250 * math.sin(r), Z = l.Z - pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() }
     end
+    p:SetCurrentItem(item)
+    p.Heading = yaw or 0
+    face(pc, eyes(pc), at)
+    later(700, function()
+        p = me().LocationFabricatorPlacementComponent
+        local blue, why, t, on = p.CanPlace == true, p.FailureReason:ToString(), p:K2_GetComponentToWorld(), p.AttachToComponent
+        local l, q = t.Translation, t.Rotation
+        l, q = { X = l.X, Y = l.Y, Z = l.Z }, { X = q.X, Y = q.Y, Z = q.Z, W = q.W }
+        p:SetCurrentItem(nil)
+        if not blue then fail("the blueprint is red here: %s", why ~= "" and why:gsub("%s+", " ") or "nothing to stand on") end
+        go(l, q, alive(on) and on or nil)
+    end)
+end
+
+-- The blueprint by the game's own fabricator, and with finish (the default) the parts put in
+-- and the building done at once. Free of charge.
+local function build(item, finished, at, turn, on)
+    local pawn = me()
+    local factory = asset(FACTORY .. "_C")
     local made = native.follow(PERSIST)
     if not made then fail("build needs the mod's DLL") end
     native.made(made)
-    local half = math.rad(yaw) / 2
     local fab = native.first("VoyageEffectSubsystem"):Fabricate(pawn, item,
-        { Translation = at, Rotation = { X = 0, Y = 0, Z = math.sin(half), W = math.cos(half) }, Scale3D = { X = 1, Y = 1, Z = 1 } }, hullAt(at), factory)
+        { Translation = at, Rotation = turn, Scale3D = { X = 1, Y = 1, Z = 1 } }, on, factory)
     if not alive(fab) then fail("the game placed no blueprint") end
     local held = native.hold(fab)
-    if a.finish == false then
+    if finished == false then
         return later(1600, function()
             local f = native.held(held)
             if not f then fail("the blueprint is gone again") end
@@ -496,14 +505,25 @@ function C.build(a)
     end)
 end
 
+function C.build(a)
+    local item = itemAt(a.item)
+    preview(item, a.at, a.yaw, function(...) build(item, a.finish, ...) end)
+end
+
 -- The game's own call for it.
 function C.dismantle(a)
     local _, pc = me()
     local o = find(tostring(a.key))
-    local lib = class("/Script/Voyage.Default__VoyageGameplayBlueprintFunctionLibrary")
-    if lib:CanDismantleDestructible(pc, o) ~= true then fail("the game does not let this be taken apart: %s", a.key) end
-    lib:DismantleDestructible(pc, o, 0)
-    later(1000, function() finish(true, { gone = not pcall(find, tostring(a.key)) }) end)
+    -- What the tool in the hand calls once it is through (BP_ToolAbility_Maintenance_Dismantle,
+    -- BP_Weapon_Petrol_Grinder). The library's DismantleDestructible is the cheat menu's alone
+    -- and leaves things behind that no tool does.
+    local kind = a.tool == "petrol" and "To_Parts" or "Dismantler"
+    local factory = asset(("/Game/Blueprints/Fabrication/BP_Physical_Recycler_Factory_%s.BP_Physical_Recycler_Factory_%s_C"):format(kind, kind))
+    local effects = native.first("VoyageEffectSubsystem")
+    if class("/Script/Voyage.Default__VoyageGameplayBlueprintFunctionLibrary"):CanDismantleDestructible(pc, o) ~= true
+        or effects:CanRecycle(o, nil, pc, factory) ~= true then fail("the game does not let this be taken apart: %s", a.key) end
+    effects:Recycle(o, nil, pc, factory)
+    later(1500, function() finish(true, { gone = not pcall(find, tostring(a.key)) }) end)
 end
 
 -- Cables: the ways tried in two copies of the game on 2026-12-19 -------------------
