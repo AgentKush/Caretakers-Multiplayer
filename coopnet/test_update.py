@@ -230,3 +230,18 @@ def test_wine_deleted_zip_gives_false(tmp_path, monkeypatch):
     u, d, _ = _ready(tmp_path, monkeypatch, wine=True)
     os.remove(u.ready)
     assert u.install() is False
+
+
+def test_old_ini_loses_to_newer_release_lua(tmp_path):
+    """Updated over a manual zip, update.ini kept the old number: offered at every start."""
+    (tmp_path / "update.ini").write_text("[update]\nversion=0.2.57\nenabled=1\n")
+    (tmp_path / "Scripts").mkdir()
+    (tmp_path / "Scripts" / "release.lua").write_text('return "0.2.67"\n')
+    assert update.Updater(str(tmp_path)).version == (0, 2, 67)
+
+
+def test_an_unreadable_release_lua_does_not_stop_the_start(tmp_path):
+    (tmp_path / "update.ini").write_text("[update]\nversion=0.2.57\nenabled=1\n")
+    (tmp_path / "Scripts").mkdir()
+    (tmp_path / "Scripts" / "release.lua").write_bytes(b"\xff\xfe\x00")
+    assert update.Updater(str(tmp_path)).version == (0, 2, 57)

@@ -27,10 +27,10 @@ def test_the_helper_of_a_dismantling_is_told_to_nobody(game):
     assert not any(s.startswith("gone|") for s in _sent(game))
 
 
-def test_other_pieces_send_a_plain_gone(game):
+def test_other_pieces_say_what_they_are_and_no_place(game):
     game.run(SETUP)
     game.run("a = piece(-701, 1) pickUp(a, 0) tick()")
-    assert "gone|-701" in _sent(game)
+    assert "gone|-701|BP_DynamicMeshActor_C|" in _sent(game)
 
 
 def test_a_part_that_goes_with_its_thing_sends_nothing(game):

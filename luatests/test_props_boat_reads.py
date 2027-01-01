@@ -7,6 +7,7 @@ from test_props_recycled import SETUP
 
 BOAT = SETUP + '''
 lists, transforms, keys = 0, 0, 0
+Rot = function(p, y, r) return { Pitch = p, Yaw = y, Roll = r } end
 BOATOBJ = { IsValid = function() return true end, GetAddress = function() return 900 end }
 function BOATOBJ:GetActorBounds(_, o, e) o.X, o.Y, o.Z = 0, 0, 0 e.X, e.Y, e.Z = 5000, 5000, 5000 end
 function BOATOBJ:GetTransform() transforms = transforms + 1 return { n = transforms } end

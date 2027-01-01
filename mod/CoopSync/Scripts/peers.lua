@@ -725,6 +725,21 @@ local function adoptPuppet(p)
     return false
 end
 
+-- Host setting "solid" off: the own player's movement leaves the other players' bodies
+-- out (AgentKush, fef1e15). Their answer to Pawn stays, so creatures are still blocked.
+-- The game keeps the list on the own capsule, by actor: said again with the deck check
+-- (updatePuppet), for a new body on either side. No capsule: in a vehicle's seat.
+function PP.passOwn(p)
+    local pass = require("hostset").get("solid") == false
+    if not pass and not p.passes then return end
+    pcall(function()
+        local cap = localPC().Pawn.CapsuleComponent
+        if not (cap and cap:IsValid()) then return end
+        cap:IgnoreActorWhenMoving(p.puppet, pass)
+        p.passes = pass
+    end)
+end
+
 -- The character's capsule answers only Pawn, as the mesh puppet's own capsule
 -- did: the players block each other, the boat, crates and the E trace pass.
 -- Its movement component does not tick (the puppet is placed, the component
@@ -1151,6 +1166,7 @@ local function updatePuppet(p, ownLoc)
             root = p.puppet.RootComponent
             p.root = root
         end
+        PP.passOwn(p)
         local parent = root:GetAttachParent()
         local attachedTo = parent and parent:IsValid() and parent:GetOwner()
         if floor then

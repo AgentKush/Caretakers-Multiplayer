@@ -352,7 +352,7 @@ def test_full_frame_and_coopnet_lines_are_not_paced():
 @pytest.mark.pacing
 def test_leave_sends_what_waits():
     host, guests, sent = _paced(2)
-    t = time.monotonic()
+    t = _grid_t()
     host.from_lua(b"door|1|x")
     host.flush(now=t)
     host.from_lua(b"hostbye|2|x")

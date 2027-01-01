@@ -87,6 +87,7 @@ function props.deckBoat() return nil end
 function props.goneSince() return nil end
 net = { send = function(...) sent[#sent + 1] = table.concat({ ... }, "|") end }
 drops = require("drops")
+PLAYER = pawn
 drops.init(net, function(fmt, ...) logs[#logs + 1] = string.format(fmt, ...) end,
     function() return { Pawn = pawn, GetWorld = function() return {} end } end, function() return clock end, props)
 function tick() clock = clock + 0.05 drops.tick() end

@@ -129,8 +129,10 @@ end
 
 -- A slot's ItemDataMap holds what ItemData does not: a petrol backpack's fuel is the module
 -- state under "Comp0" (bench 2026-11-25). Encoded "key=hex+key=hex". Written by adding an
--- empty entry (FString key) and filling its Data byte by byte; a Lua byte list handed to
--- the game in one go crashed it (SetSlotData, 2026-11-22).
+-- empty entry and filling its Data byte by byte; a Lua byte list handed to
+-- the game in one go crashed it (SetSlotData, 2026-11-22). The key is a plain string: an
+-- entry added with FString(key) reads back the same here, but the game does not find it, and
+-- a battery with 37 in it was worn with 0 (upstream 0.3.00-n2, bench 2026-12-29).
 local function mapEncode(data)
     local parts = {}
     -- A slot read through GetSlot comes as a plain table whose map cannot be
@@ -153,7 +155,7 @@ local function mapWrite(data, enc)
         local arr
         data.ItemDataMap:ForEach(function(k, v) if k:get():ToString() == key then arr = v:get().Data end end)
         if not arr then
-            data.ItemDataMap:Add(FString(key), { Data = {} })
+            data.ItemDataMap:Add(key, { Data = {} })
             data.ItemDataMap:ForEach(function(k, v) if k:get():ToString() == key then arr = v:get().Data end end)
         end
         if arr then

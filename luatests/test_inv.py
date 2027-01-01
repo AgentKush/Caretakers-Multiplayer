@@ -138,7 +138,7 @@ def test_a_write_that_could_not_open_the_file_is_tried_again(game):
     game.run('''
         local open = io.open
         io.open = function(p, mode)
-            if FAILW and mode == "w" and p:find("guest_inventory_k1.txt", 1, true) then FAILW = false return nil end
+            if FAILW and mode == "wb" and p:find("guest_inventory_k1.txt", 1, true) then FAILW = false return nil end
             return open(p, mode)
         end
         tick() put(PACK, 0, IRON, 40)

@@ -33,6 +33,8 @@ local localPC, lobby
 local doneFor            -- address of the menu we changed
 local ours = {}          -- address -> action
 local hoverWas, pending
+-- The game's Exit question (watchExit): the one saved for, and what it was made to say.
+local exit = { at = -100, dialog = nil, said = nil }
 -- When tick() last saw the menu open, and when the pending click was made.
 -- The mouse line comes also on the title screen and during a load: a click
 -- kept from there (the row hovered last) must not act in the next world.
@@ -73,7 +75,7 @@ local function findMenu(sure)
     end
     if not sure and os.clock() - lastMenuSearch < MENU_SEARCH_GAP then return nil end
     lastMenuSearch = os.clock()
-    local ok, found = pcall(FindObjects, 0, "BP_VoyageInGameMenu_C", "", 0, RF_CLASS_DEFAULT, true)
+    local ok, found = pcall(require("native").all, "BP_VoyageInGameMenu_C", RF_CLASS_DEFAULT)
     if ok and found and #found > 0 and not M.reported then
         M.reported = true
         if log.debugOn then
@@ -227,6 +229,7 @@ end
 function M.reset()
     doneFor, ours, hoverWas, pending = nil, {}, nil, nil
     seenAt = -100
+    exit.dialog, exit.said = nil, nil
     mpwindow.reset()
     M.optionsGone()
 end
@@ -393,7 +396,7 @@ local OPTIONS_GAP = 0.25
 local opt = require("native").heldFields("menu")({ vis = nil, at = -100 })
 
 local function optionsOpen()
-    local ok, found = pcall(FindObjects, 0, OPTIONS_CLASS, "", 0, RF_CLASS_DEFAULT, true)
+    local ok, found = pcall(require("native").all, OPTIONS_CLASS, RF_CLASS_DEFAULT)
     for _, d in ipairs((ok and found) or {}) do
         local okV, v = pcall(isOpen, d)
         if okV and v then return true end
@@ -453,6 +456,41 @@ end
 
 M.keepWorldRunning = keepWorldRunning   -- tests
 
+-- The game's own Exit asks first and says unsaved progress is lost: the host's world is
+-- saved while the question is up, and it says so (upstream 0.2.92). Known by its title,
+-- the same text as in the menu's data for the two questions, in every language.
+local function watchExit(menu)
+    if lobby.role() ~= "host" or os.clock() - exit.at < 0.2 then return end
+    exit.at = os.clock()
+    local ok, found = pcall(require("native").all, "VoyageBaseDialogWidget", RF_CLASS_DEFAULT)
+    local open
+    for _, d in ipairs((ok and found) or {}) do
+        pcall(function()
+            if not (d:IsValid() and d:IsVisible()) then return end
+            local title = d.TitleTB:GetText():ToString()
+            if title == menu.ExitGameDialogData.Title:ToString() or title == menu.ExitDesktopDialogData.Title:ToString() then
+                open = d
+            end
+        end)
+    end
+    if not open then exit.dialog, exit.said = nil, nil return end
+    if exit.dialog ~= open:GetAddress() then
+        exit.dialog, exit.said = open:GetAddress(), nil
+        log("pause menu: the exit question is up, saving: %s", tostring(lobby.leaveSave()))
+    end
+    local say = lobby.leaveText()
+    if say and say ~= exit.said then
+        exit.said = say
+        pcall(function() open.BodyRTB:SetText(FText(say)) end)
+        -- Under it the game still counts the time since the save before this one and says to
+        -- go and save (seen 2026-12-29). The question is a new widget each time.
+        if lobby.leaveResult == "saved" then
+            for _, k in ipairs({ "CustomTB", "FooterTB" }) do pcall(function() open[k]:SetVisibility(COLLAPSED) end) end
+        end
+    end
+end
+M.watchExit = watchExit   -- tests
+
 -- Is the Esc menu up, or what it opens in its own place (the Multiplayer
 -- window, Options)? As it is now and also without a role, unlike isOpen().
 -- chat.lua asks several times a second: the search for Options has its gap.
@@ -475,7 +513,7 @@ function M.screens()
     -- The overlay is the frame of the inventory, skills, build and the other
     -- pages (read in the game 2026-12-31: BP_VoyageOverlayMenuWidget_C).
     for _, class in ipairs({ "VoyageBaseDialogWidget", "VoyageOverlayMenuWidget" }) do
-        local ok, found = pcall(FindObjects, 0, class, "", 0, RF_CLASS_DEFAULT, false)
+        local ok, found = pcall(require("native").all, class, RF_CLASS_DEFAULT)
         for _, d in ipairs((ok and found) or {}) do
             local okO, on = pcall(isOpen, d)
             if okO and on then up[d:GetAddress()] = true end
@@ -504,6 +542,8 @@ function M.tick()
     end
     if not menu then
         doneFor, ours, hoverWas, pending = nil, {}, nil, nil
+        -- The game may use the same widget the next time it asks.
+        exit.dialog, exit.said = nil, nil
         return
     end
     seenAt = os.clock()
@@ -523,6 +563,7 @@ function M.tick()
         if menu.SaveBtn:GetVisibility() ~= COLLAPSED then menu.SaveBtn:SetVisibility(COLLAPSED) end
         if menu.LoadFromFileBtn:GetVisibility() ~= COLLAPSED then menu.LoadFromFileBtn:SetVisibility(COLLAPSED) end
     end)
+    pcall(watchExit, menu)
     local act = pending
     pending = nil
     if act and os.clock() - pendingAt > STALE then act = nil end

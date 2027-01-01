@@ -908,8 +908,37 @@ static int sleep_ms(const Lua& lua)
     return 0;
 }
 
+// What run_host started, for FakeReinstall.
+static const wchar_t* g_dll{};
+static CppUserModBase* g_mod{};
+static Lua *g_lua{}, *g_main{}, *g_async{}, *g_hook{};
+
+static bool still_loaded() { return GetModuleHandleW(g_dll) != nullptr; }
+
+// FakeReinstall(again) -> is the DLL still there: the mod uninstalled and its DLL let
+// go, as "Reinstall" in UE4SS' mod list does (CppMod.cpp, ~CppMod), while Lua keeps
+// its functions. again: loaded and started once more, as after it.
+static int fake_reinstall(const Lua& lua)
+{
+    const bool again = lua.get_bool();
+    const auto old = GetModuleHandleW(g_dll);
+    reinterpret_cast<void (*)(CppUserModBase*)>(GetProcAddress(old, "uninstall_mod"))(g_mod);
+    g_mod = nullptr;
+    FreeLibrary(old);
+    const bool there = still_loaded();
+    if (again)
+    {
+        const auto module = LoadLibraryExW(g_dll, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        g_mod = reinterpret_cast<CppUserModBase* (*)()>(GetProcAddress(module, "start_mod"))();
+        g_mod->on_lua_start(L"CoopSync", *g_lua, *g_main, *g_async, g_hook);
+    }
+    lua.set_bool(there);
+    return 1;
+}
+
 extern "C" __declspec(dllexport) int run_host(const wchar_t* dll, const char* script)
 {
+    g_dll = dll;
     const auto module = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (!module) return std::printf("main.dll not loaded: error %lu\n", GetLastError()), 1;
     const auto start = reinterpret_cast<CppUserModBase* (*)()>(GetProcAddress(module, "start_mod"));
@@ -928,6 +957,8 @@ extern "C" __declspec(dllexport) int run_host(const wchar_t* dll, const char* sc
         lua_setglobal(lua.get_lua_state(), "asyncThread"); // or Lua collects it
         auto& hook = lua.new_thread();
         lua_setglobal(lua.get_lua_state(), "hookThread"); // or Lua collects it
+        g_mod = mod, g_lua = &lua, g_main = &main, g_async = &async, g_hook = &hook;
+        main.register_function("FakeReinstall", &fake_reinstall);
         main.register_function("Sleep", &sleep_ms);
         main.register_function("FakeMake", &fake_make);
         main.register_function("FakePoke", &fake_poke);
@@ -964,7 +995,7 @@ extern "C" __declspec(dllexport) int run_host(const wchar_t* dll, const char* sc
         mod->on_cpp_mods_loaded();
         hook.execute_string("assert(CoopNativeTime() > 0)"); // hooks have a state of their own
         main.execute_file(script);
-        mod->on_lua_stop(L"CoopSync", lua, main, async, &hook);
+        if (g_mod) g_mod->on_lua_stop(L"CoopSync", lua, main, async, &hook);
     }
     catch (std::exception& e)
     {
@@ -979,9 +1010,10 @@ extern "C" __declspec(dllexport) int run_host(const wchar_t* dll, const char* sc
         if (i < static_cast<int>(Unreal::g_dlisteners.size())) Unreal::g_dlisteners[static_cast<size_t>(i)]->OnUObjectArrayShutdown();
     if (!Unreal::g_listeners.empty() || !Unreal::g_dlisteners.empty())
         result = std::printf("a listener stayed in the engine's list after the object array shut down (fatal in the game)\n"), 1;
-    stop(mod);
+    if (g_mod) stop(g_mod);
     if (!Unreal::g_listeners.empty() || !Unreal::g_dlisteners.empty()) result = std::printf("a listener stayed after the mod was stopped\n"), 1;
-    if (Unreal::Hook::count() != 0) result = std::printf("a hook callback stayed after the mod was stopped\n"), 1;
-    FreeLibrary(module);
+    if (g_mod) FreeLibrary(module);
+    // Its hooks may stay, for its code does too (main.cpp, stay_loaded).
+    if (!still_loaded()) result = std::printf("the DLL went, and Lua still holds its functions\n"), 1;
     return result;
 }

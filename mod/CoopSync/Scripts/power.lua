@@ -2978,8 +2978,10 @@ function NP.REG.step()
             local l = a:K2_GetActorLocation()
             local mobile = false
             pcall(function()
-                local p = a.RootComponent:GetAttachParent()
-                mobile = p ~= nil and p:IsValid()
+                -- An owner without a root: asked for its parent, that is an error line in the log.
+                local root = a.RootComponent
+                local p = require("alive").of(root) and root:GetAttachParent()
+                mobile = require("alive").of(p)
             end)
             if not e then
                 e = { path = path, owner = pathOf(a), char = character ~= nil and a:IsA(character) or false,
@@ -3357,6 +3359,15 @@ local function resetModuleStates()
 end
 resetModuleStates()
 
+-- A fabricator goes between standby (1) and on (2) by itself for every piece,
+-- and every game prints the queue on its own copy. Told to the others and set
+-- there in the middle of one, the copy stopped for good with the rest still in
+-- it (upstream bench 2026-12-24: 5 of 10). So of a fabricator only off and not
+-- off is told or done. a: the module's actor.
+function MS.ownChoice(a, was, st)
+    return was ~= 0 and st ~= 0 and was ~= st and a:GetClass():GetFName():ToString():find("Fabricator", 1, true) ~= nil
+end
+
 local function listModuleStates()
     local R = NP.REG
     if not MS.li then
@@ -3444,6 +3455,7 @@ local function pollModuleStates()
             -- e.g. carried off; the other games still have the wire state).
             if was == nil and not w then was = MS.wire[e.key] end
             if was == nil or was == st then return end
+            if MS.ownChoice(m:GetOwner(), was, st) then return end
             -- Being removed (see MS.GONE_SECONDS): by another player's word,
             -- or by this player (the actor is on its way out; two calls,
             -- only for a state that changed).
@@ -3501,8 +3513,10 @@ local function handleModuleState(msg)
         NP.wishMiss("mstate", key, msg)
         return
     end
+    local cur = m:GetDesiredModuleState()
     MS.seen[key], MS.wire[key] = st, st
-    if m:GetDesiredModuleState() == st then return end
+    if cur == st then return end
+    if MS.ownChoice(a, cur, st) then MS.seen[key] = cur return end
     m:SetDesiredModuleState(st)
     log.debug("machine %s set to mode %d (now %s)", key, st, tostring(m:GetDesiredModuleState()))
 end
@@ -5811,9 +5825,10 @@ NP.WISH_CHECK = {
         return sw:IsOn() == (e.msgs[1][4] == "1")
     end,
     mstate = function(e)
-        local _, m = NP.moduleOf(e.key)
+        local a, m = NP.moduleOf(e.key)
         if not (m and m:IsValid()) then return nil end
-        return m:GetDesiredModuleState() == tonumber(e.msgs[1][4])
+        local cur, st = m:GetDesiredModuleState(), tonumber(e.msgs[1][4])
+        return cur == st or MS.ownChoice(a, cur, st)
     end,
     cdir = function(e)
         local c = resolve(e.key)
@@ -7075,15 +7090,17 @@ function M.handle(msg)
         local changed = 0
         for key, st in (msg[3] or ""):gmatch("([^;=]+)=([%d%-]+)") do
             pcall(function()
-                local _, m = NP.moduleOf(key)
+                local a, m = NP.moduleOf(key)
                 -- Not loaded here: set when it comes (audit #5).
                 if not (m and m:IsValid()) then
                     NP.wishMiss("mstate", key, { "mstate", msg[2], key, st, from = msg.from })
                     return
                 end
                 NP.wishDrop("mstate", key)
+                local cur = m:GetDesiredModuleState()
                 MS.seen[key], MS.wire[key] = tonumber(st), tonumber(st)
-                if m:GetDesiredModuleState() ~= tonumber(st) then
+                if MS.ownChoice(a, cur, tonumber(st)) then MS.seen[key] = cur return end
+                if cur ~= tonumber(st) then
                     m:SetDesiredModuleState(tonumber(st))
                     changed = changed + 1
                 end

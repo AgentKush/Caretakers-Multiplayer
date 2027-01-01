@@ -18,6 +18,7 @@ local log = require("log")
 local net
 local own                  -- name -> { hash, size }: our own mods
 local peerMan              -- guest: the host's mods, while the question stands
+local compareWhenOwn = false -- guest: they came before our own list, compared once it is here
 local packHash             -- guest: the hash the host announced for its pack
 -- Host: slot -> { at = os.clock() when asked, state }: "asked", "ok" (has
 -- them or said yes and got none to install), "timeout" (no answer in time:
@@ -35,6 +36,10 @@ local notice               -- a text key that outlives the join (the decline)
 local failureKey            -- which text the failure line uses
 local verifyAt              -- guest: when the check after installing was asked for
 local missing, differ, extra = {}, {}, {}
+-- Missing or different here, with game files of their own (new parts, items):
+-- those are outside UE4SS's folder and never sent (modpack.py content_dir).
+local byHand = {}
+local noticeArg
 local ANSWER_SECONDS = 60  -- host: how long a guest may take to answer (someone is reading)
 local ASK_COOPNET = 2
 M.ANSWER_SECONDS = ANSWER_SECONDS
@@ -47,7 +52,8 @@ local function parse(text)
         local hash, size, flags = (rest or ""):match("^([^:]*):?(%d*):?(%w*)$")
         if name and hash and hash ~= "" then
             out[name] = { hash = hash, size = tonumber(size) or 0,
-                dll = (flags or ""):find("d", 1, true) ~= nil }
+                dll = (flags or ""):find("d", 1, true) ~= nil,
+                content = (flags or ""):find("c", 1, true) ~= nil }
         end
     end
     return out
@@ -55,7 +61,10 @@ end
 
 local function encode(man)
     local out = {}
-    for name, e in pairs(man) do out[#out + 1] = name .. "=" .. e.hash .. ":" .. e.size end
+    for name, e in pairs(man) do
+        local flags = (e.dll and "d" or "") .. (e.content and "c" or "")
+        out[#out + 1] = name .. "=" .. e.hash .. ":" .. e.size .. (flags ~= "" and ":" .. flags or "")
+    end
     table.sort(out)
     return table.concat(out, ";")
 end
@@ -143,18 +152,23 @@ function M.forgetSlot(slot)
 end
 
 local function compare(man)
-    missing, differ, extra = {}, {}, {}
-    own = own or {}
+    missing, differ, extra, byHand = {}, {}, {}, {}
+    -- Never written to own: an empty list stood for coopnet's answer, and it was not
+    -- asked again.
+    local own = own or {}
     for name, e in pairs(man) do
         local mine = own[name]
-        if not mine then missing[#missing + 1] = name
-        elseif mine.hash ~= e.hash then differ[#differ + 1] = name end
+        if mine and mine.hash == e.hash then -- the same
+        elseif e.content then byHand[#byHand + 1] = name
+        elseif not mine then missing[#missing + 1] = name
+        else differ[#differ + 1] = name end
     end
     for name in pairs(own) do if not man[name] then extra[#extra + 1] = name end end
     table.sort(missing)
     table.sort(differ)
     table.sort(extra)
-    return #missing + #differ
+    table.sort(byHand)
+    return #missing + #differ + #byHand
 end
 
 function M.pending()
@@ -172,7 +186,7 @@ function M.toRestart() return state == "done" end
 function M.installed() return installed end
 function M.state() return state end
 -- After the join is cancelled the state is gone, so the reason is kept here.
-function M.notice() return notice end
+function M.notice() return notice, noticeArg end
 
 function M.wanted()
     local out = {}
@@ -228,16 +242,16 @@ end
 function M.decline()
     if peerMan then net.sendHost("modno") end
     state, failure, failureKey = "declined", nil, nil
-    notice = "mods_declined"
+    notice, noticeArg = "mods_declined", nil
 end
 
 -- The session is over: nothing of it is kept but the notice, and a finished
 -- install (the join ends with it, M.onDone, and the menu still offers the
 -- restart).
 function M.forget()
-    peerMan, packHash, verifyAt = nil, nil, nil
+    peerMan, packHash, verifyAt, compareWhenOwn = nil, nil, nil, false
     asked, pendingHello = {}, {}
-    missing, differ, extra = {}, {}, {}
+    missing, differ, extra, byHand = {}, {}, {}, {}
     if state == "done" then return end
     state, failure, failureKey, installed, progress = "idle", nil, nil, nil, nil
 end
@@ -250,7 +264,9 @@ end
 -- after this module); the timers are the only other work here. Called every
 -- tick, also on the title screen (main.lua): a guest asks while joining.
 function M.tick()
-    if not own and os.clock() - (lastAsk or 0) > ASK_COOPNET then
+    -- Not once the host's list was compared without one (error below): the next
+    -- error took the question away again.
+    if not own and (compareWhenOwn or not peerMan) and os.clock() - (lastAsk or 0) > ASK_COOPNET then
         lastAsk = os.clock()
         net.send("modpack", "manifest")
     end
@@ -287,6 +303,27 @@ function M.checkInstalled()
     if M.onDone then M.onDone() end
 end
 
+-- Guest: the host's list against ours: the word to the host, or the question.
+local function judge()
+    compareWhenOwn = false
+    if compare(peerMan) == 0 then
+        peerMan = nil
+        net.sendHost("modok")
+        log("mods: the same as the host's")
+    elseif #byHand > 0 then
+        -- Nothing is asked for: its script alone would look installed and
+        -- the world would come without the mod's parts. Said here, and
+        -- after the join is cancelled (M.notice).
+        failure, failureKey, state = table.concat(byHand, ", "), "mods_byhand", "failed"
+        notice, noticeArg = failureKey, failure
+        net.sendHost("modno")
+        log.warn("mods: to be installed by the player first: %s", failure)
+    else
+        state = "asking"
+        log.warn("mods: %d missing, %d different, %d extra", #missing, #differ, #extra)
+    end
+end
+
 -- coopnet's own answers (modpack|0|...). net.lua drops a modpack line from
 -- another player (LOCAL_ONLY).
 local function fromCoopnet(msg)
@@ -295,6 +332,7 @@ local function fromCoopnet(msg)
         own = parse(msg[4])
         log("mods: %d own mods", count(own))
         if state == "verifying" then M.checkInstalled() end
+        if compareWhenOwn then judge() end
         local hellos = {}
         for slot in pairs(pendingHello) do hellos[#hellos + 1] = slot end
         table.sort(hellos)
@@ -326,6 +364,12 @@ local function fromCoopnet(msg)
         installed, state, verifyAt = msg[5] ~= "" and msg[5] or "?", "verifying", os.clock()
         log("mods: installed %s, checking the files", tostring(installed))
         net.send("modpack", "manifest")
+    elseif cmd == "error" and compareWhenOwn then
+        -- No list of our own to be had: as if we had none, so the host is not left waiting.
+        log.error("mods: our own list: %s", tostring(msg[4]))
+        judge()
+    elseif cmd == "error" and state == "asking" and not own then
+        -- The same answer again: the list was asked for twice.
     elseif cmd == "error" then
         failure, failureKey, state, progress = tostring(msg[4]), "mods_failed", "failed", nil
         net.sendHost("modno")
@@ -343,13 +387,13 @@ function M.handle(msg)
     if kind == "modman" then
         if msg.from ~= net.HOST or isHost() then return true end
         peerMan, notice = parse(msg[3]), nil
-        if compare(peerMan) == 0 then
-            peerMan = nil
-            net.sendHost("modok")
-            log("mods: the same as the host's")
+        if own then
+            judge()
         else
-            state = "asking"
-            log.warn("mods: %d missing, %d different, %d extra", #missing, #differ, #extra)
+            -- A game started by an invite: compared with nothing, every mod of
+            -- the host's was missing and the player was asked about them.
+            compareWhenOwn, lastAsk = true, os.clock()
+            net.send("modpack", "manifest")
         end
         return true
     end

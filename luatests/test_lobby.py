@@ -3,6 +3,8 @@
 The game is replaced by a few Lua stubs (UEHelpers, the save subsystem); the
 link to coopnet is the real net.lua, read back from out.log.
 """
+import pytest
+
 from conftest import table
 
 STUBS = r'''
@@ -478,7 +480,7 @@ def test_leaving_clears_slot_and_players(game):
 def test_import_singleplayer_save_into_an_empty_slot(game):
     # Empty slot -> "use a singleplayer save" (0.3.1): coopnet copies it under the slot's name.
     lobby, net = _lobby(game)
-    game.write_in("save|0|world|Slot1|1\n")
+    game.write_in("save|0|world|Slot1|1\nsave|0|listdone\n")
     game.run("pump()")
     imp = 'require("lobby").import(%s)'
     assert game.eval(imp % '5, "Slot2"')
@@ -842,7 +844,7 @@ def test_copy_name_key_matches_the_name_file_written_as_guest_of_the_first_host(
     # As a guest of "Al ice" in "W 1": the name file key, and the copy's name
     # from the host's hsaved (what B saved as its copy and hosts later).
     _guest_of(game, lobby, "Al ice", "W 1")
-    game.write_in("1>hsaved|3|Al ice|W 1\n")
+    game.write_in("1>hsaved|3|Al ice|W 1\nsave|0|listdone\n")
     game.run("pump()")
     first, copy = lobby.guestNameKey(), lobby.hostCopy()
     assert first == "name_Al_ice_W_1" and copy == "Al_ice-W 1"
@@ -871,9 +873,8 @@ def test_a_dead_receiver_holds_up_no_later_join(game):
 
 def test_hellos_during_one_save_still_share_the_next(game):
     lobby, net = _host_in_world(game)
-    game.run("PENDING = true")
     game.write_in("steam|0|peer|2|a\n2>hello|1|x||Anna|@WIRE@\n")
-    game.run("pump()")
+    game.run("pump() PENDING = true")
     saves = game.eval("#SAVES")
     game.write_in("steam|0|peer|3|b\n3>hello|1|x||Bo|@WIRE@\n")
     game.run("pump() later(2) pump()")                        # 2's save is still being written
@@ -883,6 +884,18 @@ def test_hellos_during_one_save_still_share_the_next(game):
     game.run("pump() later(2) pump()")
     assert _dests(game, "sendfile") == ["@2", "@3"]
     assert game.eval("#SAVES") == saves + 1
+
+
+def test_a_guests_save_waits_for_the_one_being_written(game):
+    """The game refuses a save while it writes another: the guest would wait for none."""
+    lobby, net = _host_in_world(game)
+    saves = game.eval("#SAVES")
+    game.run("PENDING = true")
+    game.write_in("steam|0|peer|2|a\n2>hello|1|x||Anna|@WIRE@\n")
+    game.run("pump() later(2) pump()")
+    assert game.eval("#SAVES") == saves and _dests(game, "savecut") == []
+    game.run("PENDING = false pump() later(2) pump()")
+    assert game.eval("#SAVES") == saves + 1 and _dests(game, "sendfile") == ["@2"]
 
 
 def test_file_error_for_a_player_still_here_waits_for_the_next_save(game):
@@ -978,7 +991,7 @@ def test_direct_join_from_a_guest_on_the_title_forgets_the_old_hosts_world(game)
     # (b1) lobby.join straight from a session whose hostWorld and hostCopy
     # are still set: nothing of the old host may carry over.
     lobby, net = _guest_in_world(game)
-    game.write_in("1>worldname|2|W\n1>hsaved|3|Vard|W\n")
+    game.write_in("1>worldname|2|W\n1>hsaved|3|Vard|W\nsave|0|listdone\n")
     game.run("pump()")
     assert lobby.guestKey() == "76561190000000001_W" and lobby.hostCopy() == "Vard-W"
     game.run('LEVEL = "Empty"')
@@ -1014,7 +1027,7 @@ def test_guest_saves_into_the_copy_the_hosts_hsaved_names(game):
     game.write_in("3>hsaved|5|Cia|Fel\n")
     game.run("pump()")
     assert lobby.hostCopy() is None
-    game.write_in("1>hsaved|3|Vard|W 1\n")
+    game.write_in("1>hsaved|3|Vard|W 1\nsave|0|listdone\n")
     game.run("pump()")
     assert lobby.hostCopy() == "Vard-W 1"
     n = len(table(game.eval("SAVES")))
@@ -1153,6 +1166,154 @@ def test_a_new_world_gets_an_id_of_its_own(game):
     assert lobby.worldId() == "Slot3"                          # emptied: no id left behind
 
 
+def _autosave_there(game, name="Auto-Slot3-20261201-101010", time=1000, *more):
+    game.write_in("".join("save|0|world|%s|%d\n" % w for w in ((name, time),) + more) + "save|0|listdone\n")
+    game.run("pump()")
+
+
+def _hosting_id(game, name):
+    game.run('LEVEL = "Empty" require("lobby").host("%s", "online")' % name)
+    return game.eval('require("lobby").worldId()')
+
+
+OLD = "Auto-Slot3-20261201-101010"
+
+
+@pytest.mark.parametrize("change", [
+    'lobby.deleteWorld("Slot3") store.setIn("worldIds", "Slot3", "wNEW")',
+    'lobby.newWorld("Slot3", "online")',
+    'lobby.deleteWorld("Slot3") lobby.import(1, "Slot3")',
+    'lobby.deleteWorld("Slot3") lobby.renameWorld("Slot7", "Slot3")',
+])
+def test_an_autosave_keeps_the_id_of_the_world_it_was_made_in(game, change):
+    """It took the id of whatever was in its slot by then, and the guests were given, and
+    wrote over, their things of that other world."""
+    lobby, net = _lobby(game)
+    game.run('lobby, store = require("lobby"), require("store") store.setIn("worldIds", "Slot3", "wOLD")')
+    _autosave_there(game)
+    game.run(change)
+    assert game.eval('store.getIn("worldIds", "Slot3")') != "wOLD"
+    assert _hosting_id(game, OLD) == "wOLD"
+
+
+def test_an_autosave_of_an_earlier_world_than_the_slots_is_not_given_its_id(game):
+    lobby, net = _lobby(game)
+    game.run('store = require("store") store.setIn("worldIds", "Slot3", "wOLD") store.setIn("slotSince", "Slot3", 2000)')
+    _autosave_there(game, OLD, 1000, ("Auto-Slot3-20261202-101010", 3000))
+    lobby.deleteWorld("Slot3")
+    assert game.eval('store.getIn("worldIds", "%s")' % OLD) is None
+    assert game.eval('store.getIn("worldIds", "Auto-Slot3-20261202-101010")') == "wOLD"
+
+
+def test_saving_over_another_world_leaves_its_autosaves_their_id(game):
+    lobby, net = _host_in_world(game)
+    game.run('store = require("store") store.setIn("worldIds", "Slot3", "wOLD")')
+    _autosave_there(game)
+    assert lobby.saveNow("Slot3")
+    assert game.eval('store.getIn("worldIds", "Slot3")') == "Huset"
+    assert game.eval('store.getIn("worldIds", "%s")' % OLD) == "wOLD"
+
+
+def test_an_old_autosave_saved_back_into_its_slot_brings_its_id(game):
+    lobby, net = _lobby(game)
+    game.run('store = require("store") store.setIn("worldIds", "Slot3", "wNEW") store.setIn("worldIds", "%s", "wOLD")' % OLD)
+    lobby.host(OLD, "online")
+    game.write_in("save|0|guard|on\n")
+    game.run('pump() LEVEL = "VoyageWorld2" pump() later(11) pump()')
+    # Its autosave cleared away meanwhile: still the world that is played.
+    game.write_in("save|0|pruned|%s\n" % OLD)
+    game.run("pump()")
+    assert game.eval('store.getIn("worldIds", "%s")' % OLD) is None and lobby.worldId() == "wOLD"
+    assert lobby.home() == "Slot3" and lobby.saveNow("Slot3")
+    assert game.eval('store.getIn("worldIds", "Slot3")') == "wOLD" and lobby.worldId() == "wOLD"
+
+
+def test_a_new_autosave_has_its_worlds_id_written_down(game):
+    lobby, net = _host_with_guest(game)
+    made = game.eval("SAVES[#SAVES]").split("/")[1]
+    assert made.startswith("Auto-Huset-")
+    assert game.eval('require("store").getIn("worldIds", "%s")' % made) == "Huset"
+    # Put into a slot of its own: still that world.
+    game.run('lobby = require("lobby")')
+    lobby.renameWorld(made, "Slot5")
+    assert game.eval('require("store").getIn("worldIds", "Slot5")') == "Huset"
+
+
+def test_two_lists_asked_for_together_show_each_world_once(game):
+    """Deleting a world asks twice, once at the click and once at coopnet's answer."""
+    lobby, net = _lobby(game)
+    answer = "save|0|world|Slot1|1\nsave|0|world|Slot2|2\nsave|0|listdone\nsave|0|sp|0|5\nsave|0|spdone\n"
+    lobby.refresh()
+    lobby.refresh()
+    game.write_in(answer + answer)
+    game.run("pump()")
+    assert [w.name for w in table(lobby.worlds)] == ["Slot1", "Slot2"]
+    assert [s.index for s in table(lobby.spSlots)] == [0]
+
+
+def test_half_a_list_of_a_coopnet_that_died_is_not_added_to_the_next(game):
+    lobby, net = _lobby(game)
+    lobby.refresh()
+    game.write_in("save|0|world|Slot1|1\n")
+    game.run("pump() later(20)")
+    lobby.refresh()
+    game.write_in("save|0|world|Slot1|1\nsave|0|listdone\n")
+    game.run("pump()")
+    assert [w.name for w in table(lobby.worlds)] == ["Slot1"]
+
+
+def test_a_sign_of_life_read_while_it_is_written_is_not_a_dead_coopnet(game):
+    """coopnet empties the file before it writes the time: a second one was started."""
+    lobby, net = _lobby(game)
+    exe = game.root / "ue4ss/Mods/CoopSync/coopnet/coopnet.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"")
+    game.run("STARTED = 0 os.execute = function() STARTED = STARTED + 1 end later(0)")
+    beat = game.io / "coopnet.alive"
+    beat.write_text(str(game.eval("NOW")))
+    lobby.startCoopnet()
+    beat.write_text("")
+    lobby.startCoopnet()
+    assert game.eval("STARTED") == 0
+    # Empty from the first look: looked at again after a while, and then it is dead.
+    game.run("later(12)")
+    game.clock += 13
+    game.run("pump()")
+    assert game.eval("STARTED") == 1
+    # Gone (the game was closed): the time seen before says nothing any more.
+    beat.write_text(str(game.eval("NOW")))
+    lobby.startCoopnet()
+    beat.unlink()
+    lobby.startCoopnet()
+    assert game.eval("STARTED") == 2
+
+
+def test_an_empty_sign_of_life_at_the_first_look_starts_none(game):
+    lobby, net = _lobby(game)
+    exe = game.root / "ue4ss/Mods/CoopSync/coopnet/coopnet.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"")
+    game.run("STARTED = 0 os.execute = function() STARTED = STARTED + 1 end")
+    (game.io / "coopnet.alive").write_text("")
+    lobby.startCoopnet()
+    assert game.eval("STARTED") == 0
+
+
+def test_the_mod_list_told_names_only_mods_that_run(game):
+    """Mods switched off, UE4SS's own and leftovers without files were told as a difference."""
+    lobby, net = _lobby(game)
+    mods = game.root / "ue4ss/Mods"
+    for name in ("CoolMod", "OffMod", "Keybinds", "CoopSync"):
+        (mods / name / "Scripts").mkdir(parents=True, exist_ok=True)
+        (mods / name / "Scripts" / "main.lua").write_text("")
+    (mods / "DllMod" / "dlls").mkdir(parents=True)
+    (mods / "DllMod" / "dlls" / "main.dll").write_bytes(b"")
+    (mods / "mods.txt").write_text("CoolMod : 1\nOffMod : 0\nDllMod : 1\nGoneMod : 1\nCoopSync : 1\n; a comment\nKeybinds : 1\n")
+    lobby.join("76561190000000001")
+    game.run("pump()")
+    assert _sent(game, "hello")[0].split("|")[4] == "CoolMod:1,DllMod:1"
+
+
 def test_guest_keeps_its_key_when_the_host_saves_into_another_slot(game):
     lobby, net = _lobby(game)
     lobby.join("76561190000000001")
@@ -1175,3 +1336,12 @@ def test_guest_of_a_host_without_ids_keys_by_the_name(game):
     game.write_in("1>worldname|3|w20261217203000123|3|w20261217203000123\n")
     game.run("pump()")
     assert lobby.guestKey() == "76561190000000001_w20261217203000123"
+
+
+def test_a_slot_another_world_came_into_is_not_the_same_slot(game):
+    """inv.lua takes the host's copy filed under the slot's name over to the world's id only
+    while the slot still holds the world it held then."""
+    lobby, net = _host_in_world(game)
+    assert lobby.sameSlot() == "Huset"
+    game.run('require("store").setIn("slotSince", "Huset", 2000)')
+    assert lobby.sameSlot() is None

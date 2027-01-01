@@ -1,4 +1,5 @@
 """bugreport.lua: coopnet's report|0|disabled and report|0|enabled switch the send button."""
+from test_lobby import _sent
 
 
 def _br(game):
@@ -28,3 +29,12 @@ def test_another_players_enabled_line_changes_nothing(game):
     msg = game.eval("{'report', 0, 'enabled', from = 2}")
     assert br.handle(msg)
     assert br.disabled()
+
+
+def test_a_report_names_what_the_player_was_called_before(game):
+    """Steam's name can change while playing: the log then has both."""
+    br = _br(game)
+    game.run('store = require("store") store.init("main", function() end) store.set("formerNames", { "Old one" })')
+    br.send("current", "text")
+    line = [l for l in _sent(game, "report") if "|send|" in l][0]
+    assert "|x,Old one|" in line

@@ -74,6 +74,37 @@ def has_dll(mods_dir, name):
     return False
 
 
+def content_dir(mods_dir, name):
+    """The mod's own game files (new parts, items), or None. The game loads
+    them from <game>/Mods/<name>, beside Binaries, not from UE4SS's folder.
+    A mod with such files is not sent: the pack only goes into ue4ss/Mods, and
+    its script without its parts looks installed but is not (NWG Extender
+    Pack, 2026-12-30)."""
+    at = os.path.abspath(mods_dir)
+    while os.path.basename(at).lower() != "binaries":
+        up = os.path.dirname(at)
+        if up == at:
+            return None
+        at = up
+    path = os.path.join(os.path.dirname(at), "Mods", name)
+    return path if content_files(path) else None
+
+
+def content_files(path):
+    """(relative path, bytes) of the paks in a game mod folder, sorted."""
+    out = []
+    for root, _dirs, files in os.walk(path):
+        for fn in files:
+            if fn.lower().endswith((".pak", ".ucas", ".utoc")):
+                full = os.path.join(root, fn)
+                try:
+                    size = os.path.getsize(full)
+                except OSError:
+                    size = -1
+                out.append((os.path.relpath(full, path).replace("\\", "/"), size))
+    return sorted(out)
+
+
 def dir_size(path):
     total = 0
     for root, _dirs, files in os.walk(path):
@@ -105,25 +136,31 @@ def fingerprint(mods_dir, name):
                 h.update(sha256_file(full).encode() + b"\0")
             except OSError:
                 h.update(b"?\0")
+    # The game files by name and size: they can be very large, and this runs
+    # at every start of the game.
+    content = content_dir(mods_dir, name)
+    for rel, size in content_files(content) if content else ():
+        h.update(f"game/{rel}\0{size}\0".encode("utf-8"))
     return h.hexdigest()
 
 
 def manifest(mods_dir):
-    """name -> (hash, bytes, carries a DLL) for every active mod."""
+    """name -> (hash, bytes, carries a DLL, has game files) for every active mod."""
     out = {}
     for name in mod_dirs(mods_dir):
         out[name] = (fingerprint(mods_dir, name)[:16], dir_size(os.path.join(mods_dir, name)),
-                     has_dll(mods_dir, name))
+                     has_dll(mods_dir, name), content_dir(mods_dir, name) is not None)
     return out
 
 
 def encode(man):
     """One line, no '|' and no newline: the manifest rides in a net message.
-    A 'd' behind the size marks a mod that carries a DLL."""
+    Behind the size, 'd' marks a mod that carries a DLL and 'c' one that also
+    has game files, which the players install themselves."""
     parts = []
     for n, e in sorted(man.items()):
-        dll = len(e) > 2 and e[2]
-        parts.append(f"{n}={e[0]}:{e[1]}" + (":d" if dll else ""))
+        flags = ("d" if len(e) > 2 and e[2] else "") + ("c" if len(e) > 3 and e[3] else "")
+        parts.append(f"{n}={e[0]}:{e[1]}" + (":" + flags if flags else ""))
     return ";".join(parts)
 
 
@@ -135,9 +172,9 @@ def decode(text):
         size, _, flags = tail.partition(":")
         if name and digest:
             try:
-                out[name] = (digest, int(size or 0), "d" in flags)
+                out[name] = (digest, int(size or 0), "d" in flags, "c" in flags)
             except ValueError:
-                out[name] = (digest, 0, "d" in flags)
+                out[name] = (digest, 0, "d" in flags, "c" in flags)
     return out
 
 

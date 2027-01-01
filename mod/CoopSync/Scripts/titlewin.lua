@@ -419,11 +419,14 @@ local function actHost(S, action, over)
         S.pinnedOn = over
     end
     if (action == "online" or action == "lan") and d.name then
-        K.log("Multiplayer window: hosting %s (%s)", d.name, action)
-        -- "host": the menu under it stays hidden until the world loads (its
-        -- fallback row showed for a moment, user 2026-12-09).
-        K.close("host")
-        lobby.host(d.name, action)
+        local function start(name)
+            K.log("Multiplayer window: hosting %s (%s)", name, action)
+            -- "host": the menu under it stays hidden until the world loads (its
+            -- fallback row showed for a moment, user 2026-12-09).
+            K.close("host")
+            lobby.host(name, action)
+        end
+        if not K.askNewer(S, label, d.name, nil, start) then start(d.name) end
     elseif (action == "newonline" or action == "newlan") and d.kind == "empty" then
         K.close("host")
         lobby.newWorld("Slot" .. d.n, action == "newonline" and "online" or "lan")

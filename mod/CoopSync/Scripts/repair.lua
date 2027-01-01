@@ -233,12 +233,35 @@ local function poll()
     end
 end
 
-local function apply(id, target, from)
-    local pc = props.findById(id)
+-- Repaired by another player while it is not loaded here: kept until it is
+-- (pending.lua), else the host's save kept it broken for everybody. By this
+-- game's own id where its world has the thing ("l"; the names in the others
+-- change with a reload), else, at the host, for a guest far off alone (as
+-- props.lua does with what such a guest takes). A repair only raises, so of
+-- several the highest is kept. True when kept.
+local function keep(id, target, from)
+    -- Taken away by another player just before this came: nothing to wait for.
+    if props.goneSince(id) then return false end
+    local how, key = "l", id
+    if props.savedHere(id) then key = props.localIdOf(id)
+    elseif props.farZone(id, from) then how = ""
+    else return false end
+    local pending = require("pending")
+    target = math.max(target, tonumber((pending.get("rep", key) or ""):match("[%d%.]+$")) or 0)
+    pending.add("rep", key, how .. string.format("%.2f", target), true)
+    return true
+end
+
+local function apply(id, target, from, pc)
+    pc = pc or props.findById(id)
     -- Here but not indexed yet: done once props' next index pass is (P18).
     if not pc and props.parkIfUnsure("rep", id, function() apply(id, target, from) end) then return end
     local owner = pc and pc:IsValid() and pc:GetOwner()
-    if not (owner and owner:IsValid()) then log.warn("repair: module %s does not exist here", tostring(id)) return end
+    if not (owner and owner:IsValid()) then
+        if keep(id, target, from) then log.debug("repair: module %s is not loaded here, repaired when it is", tostring(id)) return end
+        log.warn("repair: module %s does not exist here", tostring(id))
+        return
+    end
     local c = owner:GetComponentByClass(StaticFindObject(MODULE_CLASS))
     if not (c and c:IsValid()) then log("repair: %s has no module component", tostring(id)) return end
     local before = c:GetDurability()
@@ -260,6 +283,21 @@ local function apply(id, target, from)
     report("repair: %s %.1f -> %.1f (target %.1f from player %s, broken %s): %s", owner:GetFName():ToString(), before, after, target,
         tostring(from), tostring(c:IsBroken()), ok and "ok" or tostring(err))
 end
+
+-- A repair kept (keep), looked at every few seconds: true once its module is here.
+require("pending").register("rep", function(id, data)
+    local how, target = (data or ""):match("^(l?)([%d%.]+)$")
+    if not target then return true end
+    local pc = how == "l" and props.findLocal(id) or how == "" and props.findById(id) or nil
+    local owner = pc and pc:IsValid() and pc:GetOwner()
+    if not (owner and owner:IsValid()) then return false end
+    -- Just loaded: the game may still set the save's state over it, as it does
+    -- with a machine's mode (power.lua, NP.WISH_CHECK).
+    local okA, age = pcall(function() return owner:GetGameTimeSinceCreation() end)
+    if okA and type(age) == "number" and age < 5 then return false end
+    apply(id, tonumber(target), nil, pc)
+    return true
+end)
 
 function M.init(netModule, logFn, localPCFn, nowFn, propsModule, boxesModule)
     net, log, localPC, now, props, boxes = netModule, log.of(logFn), localPCFn, nowFn, propsModule, boxesModule

@@ -178,6 +178,7 @@ Available settings include:
 - Configurable autosave intervals, optional autosave notifications and how many autosaves are kept.
 - Desync hints.
 - Automatic kicking based on excessive ping or missing responses.
+- Player collision: whether players block each other or walk through each other.
 - Boat protection while anchored or moored.
 - Debug logging and diagnostic options.
 
@@ -246,7 +247,7 @@ It does not collect or send anything else, and it has no other servers.
 
 ## Privacy
 
-The mod only talks to the players you choose to play with (through Steam, or directly on your LAN or by IP), and to GitHub to check for a newer release of this mod. The world chat is the one exception, and it is off until you join it (see below). Apart from the world chat it sends no data to the developer or anyone else. To turn off the update check, delete `update.ini` in `Voyage\Binaries\Win64\ue4ss\Mods\CoopSync`.
+The mod only talks to the players you choose to play with (through Steam, or directly on your LAN or by IP), and to GitHub to check for a newer release of this mod. There are two exceptions, and both are up to you: the world chat, which is off until you join it (see below), and a bug report, which goes to the developers only when you send one (the logs, without names, IP addresses, Windows account and computer names). It sends no other data to anyone. To turn off the update check, delete `update.ini` in `Voyage\Binaries\Win64\ue4ss\Mods\CoopSync`.
 
 While you are in the world chat, your game is in a Steam lobby with players you do not know. What you write there goes through Steam to everyone in it, and they see your Steam name and Steam ID, and with that your profile. The mod does not write world chat messages, or the names and Steam IDs of the people in it, to its logs. Where the mod and coopnet cannot use shared memory (the mod's DLL is missing or could not open it), they pass everything to each other through the files `in.log` and `out.log` in the mod's `io` folder on your computer, and world chat messages, names and Steam IDs are in those files too. The names and Steam IDs of players you mute are kept in the mod's `state.json` on your computer.
 
@@ -311,6 +312,7 @@ Special thanks to:
 - **[Bemno](https://github.com/Bemno/Caretakers-Multiplayer)** – Original multiplayer project and foundation this project builds upon.
 - **[Vxlancity](https://github.com/Vxlancity)** – Earlier performance and synchronization improvements (0.2.43 to 0.2.46).
 - **[WeslieDE](https://github.com/WeslieDE)** – [Linux AppImage installer](installer-linux/README.md).
+- **[AgentKush](https://github.com/AgentKush)** – Text chat and world chat, and fixes for saves, lost items and crashes (0.3.37).
 
 Thanks to everyone contributing feedback, testing and bug reports.
 

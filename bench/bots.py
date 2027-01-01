@@ -62,6 +62,9 @@ def wire_sig():
 
 
 WIRE_SIG = wire_sig()
+# lobby.lua's M.BUILD: a host lets in its own build only. "dev" is a mod run from
+# the sources; a packed one has its build in Scripts/buildid.lua (--build).
+BUILD = "dev"
 
 
 GAME_MODS = pathlib.Path("steamapps", "common", "Voyage", "Voyage", "Binaries", "Win64", "ue4ss", "Mods", "mods.txt")
@@ -248,6 +251,9 @@ class Bot:
             note = "" if other == self.version else f" (host has CoopSync {other}, we {self.version})"
             self.log(f"welcome as player {self.slot}, waiting for the world{note}")
             self.state = "waiting"
+        elif kind == "refused" and sender == 1:
+            self.log(f"refused by the host: {' '.join(p[2:5])} (we {WIRE_SIG} {BUILD})")
+            self.leave()
         elif kind == "ping" and sender == 1 and len(p) > 3:
             self.send("pong", p[2], p[3], dest=1)
         elif kind == "pos" and sender == 1 and len(p) > 5:
@@ -284,7 +290,7 @@ class Bot:
         if self.state == "joining" and now - self.last_hello >= HELLO_EVERY:
             self.last_hello = now
             self.send("steam", "join", f"lan:{self.host}")
-            self.send("hello", self.version, self.mods, self.name, WIRE_SIG, dest=1)
+            self.send("hello", self.version, self.mods, self.name, WIRE_SIG, BUILD, dest=1)
         if self.state == "loading" and now >= self.load_done:
             self.state = "playing"
             self.send("ready")
@@ -324,12 +330,14 @@ def main(argv=None):
     ap.add_argument("--name", default="Bot", help="name prefix (default %(default)s)")
     ap.add_argument("--mods", help="mods.txt to report as the bots' mod list (default: the game's, found through Steam)")
     ap.add_argument("--radius", type=float, default=400.0, help="circle around the host, cm (default %(default)s)")
+    ap.add_argument("--build", default=BUILD, help="the host's build (the text in its Scripts\\buildid.lua; default %(default)s, the sources)")
     ap.add_argument("--stagger", type=float, default=2.0, help="seconds between bot starts (default %(default)s)")
     ap.add_argument("--seconds", type=float, default=0, help="leave after this long (0 = until Ctrl+C)")
     ap.add_argument("--keep", action="store_true", help="keep the temp folder (logs, received saves)")
     args = ap.parse_args(argv)
     if not 1 <= args.count <= limits.MAX_PLAYERS - 1:
         ap.error(f"count must be 1..{limits.MAX_PLAYERS - 1}")
+    globals()["BUILD"] = args.build
     if ":" not in args.host:
         args.host += ":47020"
 

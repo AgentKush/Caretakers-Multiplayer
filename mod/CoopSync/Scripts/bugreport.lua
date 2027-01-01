@@ -89,9 +89,11 @@ local function logPicture()
     if not any then log("  (nothing changed)") end
 end
 
--- The own name and everyone's in the session, for coopnet to clean out of the logs.
+-- The own name, those had before (Steam's can change while playing) and everyone's in the
+-- session, for coopnet to clean out of the logs.
 local function sessionNames()
     local names = { clean(lobby.playerName) }
+    for _, n in ipairs(require("store").get("formerNames") or {}) do names[#names + 1] = clean(n) end
     for id = 1, MAX_PLAYERS do
         local p = id ~= net.me and lobby.players[id]
         if p and p.name and p.name ~= "" then names[#names + 1] = clean(p.name) end

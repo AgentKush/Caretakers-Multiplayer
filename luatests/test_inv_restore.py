@@ -77,3 +77,24 @@ def test_own_keys_come_before_the_copy_name_keys(game):
         writef("guest_inventory_k1.txt", %r) tick()''' % (TWO, IRON40))
     assert game.eval('PACK.slots[0].item == IRON')
     assert game.eval('PACK.slots[1]') is None                  # not the copy key's file
+
+
+def test_the_start_mark_of_upstream_is_no_item(game):
+    """0.2.99 writes "#start" into a guest's file: told as a lost item at every join."""
+    game.run(INV)
+    game.run('writef("guest_inventory_k1.txt", "#start\\n" .. %r) tick() tick(21)' % IRON40)
+    assert game.eval('readf("guest_inventory_k1.missing.txt")') is None
+    assert game.eval('readf("guest_inventory_k1.txt")') == IRON40
+
+
+def test_the_own_host_file_is_found_by_the_worlds_id(game):
+    game.run(INV)
+    game.run('ORIGIN, IDS = "Min", { Min = "w7" } writef("host_inventory_w7.txt", %r) writef("host_inventory_Min.txt", %r) tick()'
+             % (IRON40, TWO))
+    assert game.eval('PACK.slots[0].item == IRON and PACK.slots[1] == nil')
+
+
+def test_the_own_host_file_by_the_slot_is_still_found(game):
+    game.run(INV)
+    game.run('ORIGIN, IDS = "Min (2)", { Min = "w7" } writef("host_inventory_Min.txt", %r) tick()' % IRON40)
+    assert game.eval('PACK.slots[0].item == IRON')

@@ -458,3 +458,13 @@ def test_what_the_chat_asks_of_other_modules_is_there():
     assert ("death", "screenOpen") in asked and ("pausemenu", "escUp") in asked
     for module, name in asked:
         assert f"function M.{name}(" in (scripts / f"{module}.lua").read_text("utf-8"), (module, name)
+
+
+def test_the_chat_is_told_of_every_world_and_of_leaving_it():
+    """Without the first nothing is shown in a session, without the second a look reaches into a world torn down."""
+    from conftest import SCRIPTS
+    main = (SCRIPTS / "main.lua").read_text("utf-8")
+    entered = main.split("    if not worldSince then", 1)[1].split("\n    end\n", 1)[0]
+    assert 'require("chat").here()' in entered
+    window = (SCRIPTS / "mpwindow.lua").read_text("utf-8")
+    assert 'require("chat").beforeTravel()' in window.split("function M.beforeTravel()", 1)[1].split("\nend\n", 1)[0]

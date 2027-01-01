@@ -4,6 +4,8 @@ its own, and one guest's answer (or none) holds up only that guest's world.
 Runs lobby.lua as test_lobby.py does (real net.lua, read back from out.log),
 with modsync wired as main.lua wires it.
 """
+import pytest
+
 from conftest import table
 from test_lobby import _host_in_world, _sent
 
@@ -217,3 +219,95 @@ def test_guest_yes_asks_its_coopnet_and_the_host(game):
     game.write_in("1>modno|7|no mods to send\n")
     game.run("gpump()")
     assert modsync.state() == "failed"
+
+
+def test_a_mod_with_game_files_is_the_players_to_install(game):
+    """Its parts are outside UE4SS's folder and never sent: with the script
+    alone the guest looked up to date and had none of them (2026-12-30)."""
+    net, modsync = _guest(game, own="")
+    game.write_in("1>modman|5|Pack=abcd1234abcd1234:2048:c;Small=ffff1234abcd1234:10\n")
+    game.run("gpump()")
+    assert not modsync.pending() and not modsync.accept()
+    assert modsync.state() == "failed" and modsync.busy()
+    assert "Pack" in modsync.summary() and "Small" not in modsync.summary()
+    assert [l.split("|")[0] for l in _sent(game, "modno")] == ["@1"]
+    assert _sent(game, "modget") == []
+    # Still said after the player cancels the join.
+    modsync.forget()
+    assert not modsync.busy()
+    assert "Pack" in game.eval('require("text")(require("modsync").notice())')
+
+
+def test_the_same_mod_with_game_files_is_no_question(game):
+    net, modsync = _guest(game, own="Pack=abcd1234abcd1234:2048:c")
+    game.write_in("1>modman|5|Pack=abcd1234abcd1234:2048:c\n")
+    game.run("gpump()")
+    assert len(_sent(game, "modok")) == 1 and modsync.notice()[0] is None
+
+
+def test_the_host_marks_its_mods_with_game_files(game):
+    lobby, net = _host_in_world(game)
+    _wire(game)
+    game.write_in("modpack|0|manifest|Pack=abcd1234abcd1234:2048:dc\n")
+    game.run("pump()")
+    _hello(game, lobby, 2)
+    assert _sent(game, "modman")[0].split("|")[3] == "Pack=abcd1234abcd1234:2048:dc"
+
+
+def _early_guest(game):
+    """A guest whose coopnet has not answered yet (a game started by an invite)."""
+    _guest(game)
+    game.run('package.loaded.modsync = nil M2 = require("modsync") M2.init(require("net"), testlog) '
+             'function gpump() for _, m in ipairs(require("net").receive()) do M2.handle(m) end M2.tick() end')
+    return game.eval("M2")
+
+
+def test_the_hosts_list_waits_for_the_guests_own(game):
+    """Compared with nothing, every mod was missing and the player was asked about them;
+    coopnet was never asked for the list again."""
+    modsync = _early_guest(game)
+    asked = len(_sent(game, "modpack"))
+    game.write_in("1>modman|5|CoolMod=abcd1234abcd1234:2048\n")
+    game.run("gpump()")
+    assert not modsync.pending() and _sent(game, "modok") == []
+    game.clock += 3
+    game.run("gpump()")
+    assert len(_sent(game, "modpack")) == asked + 2                 # at once, and until it comes
+    game.write_in("modpack|0|manifest|CoolMod=abcd1234abcd1234:2048\n")
+    game.run("gpump()")
+    assert len(_sent(game, "modok")) == 1 and not modsync.pending()
+
+
+def test_the_question_comes_once_the_own_list_is_here(game):
+    modsync = _early_guest(game)
+    game.write_in("1>modman|5|CoolMod=abcd1234abcd1234:2048\nmodpack|0|manifest|\n")
+    game.run("gpump()")
+    assert modsync.pending() and table(modsync.wanted()) == ["CoolMod"]
+
+
+def test_no_own_list_to_be_had_counts_as_none(game):
+    modsync = _early_guest(game)
+    game.write_in("1>modman|5|CoolMod=abcd1234abcd1234:2048\nmodpack|0|error|disk\n")
+    game.run("gpump()")
+    assert modsync.pending()
+
+
+def test_a_list_waiting_is_forgotten_with_the_session(game):
+    modsync = _early_guest(game)
+    game.write_in("1>modman|5|CoolMod=abcd1234abcd1234:2048\n")
+    game.run("gpump() M2.forget()")
+    game.write_in("modpack|0|manifest|\n")
+    game.run("gpump()")
+    assert not modsync.pending() and modsync.state() == "idle"
+
+
+@pytest.mark.parametrize("more", ["", "modpack|0|error|disk\n"])
+def test_the_question_stands_though_our_own_list_keeps_failing(game, more):
+    modsync = _early_guest(game)
+    game.write_in("1>modman|5|CoolMod=abcd1234abcd1234:2048\nmodpack|0|error|disk\n" + more)
+    game.run("gpump()")
+    asked = len(_sent(game, "modpack"))
+    game.clock += 5
+    game.run("M2.tick()")
+    assert modsync.pending() and not _sent(game, "modno")
+    assert len(_sent(game, "modpack")) == asked

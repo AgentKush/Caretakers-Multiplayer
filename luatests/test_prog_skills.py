@@ -453,3 +453,33 @@ def test_the_skills_are_settled_once_a_guests_own_are_in_place_and_the_missions_
     # The host's are its world's.
     game.run('prog.reset() LOBBY.role = function() return "host" end')
     assert game.eval('prog.settled()') is True
+
+
+def test_own_skills_follow_a_host_swap_and_another_way_in(game):
+    """Kept under the host's name too; a copy hosted by another player tells that key."""
+    _prog(game)
+    game.run('MODE.skills = false LOBBY.guestNameKey = function() return "name_Vard_w1" end PS = newPS({}, {}, 5, 0)')
+    _poll(game)
+    _poll(game, 6)
+    game.run('PS:AddSkill(BY_PATH["/Game/S/C.C"])')
+    _poll(game)
+    kept = game.state()["guestProgression"]
+    assert kept["name_Vard_w1"] == kept["host_World1"]
+    again = 'prog.reset() PS = newPS({ "/Game/S/A.A" }, {}, 5, 0)'
+    game.run('LOBBY.guestKey = function() return "lan_World1" end ' + again)      # the same host, another way in
+    _poll(game)
+    _poll(game, 6)
+    assert _held(game) == ["/Game/S/C.C"]
+    game.run('LOBBY.guestKey = function() return "bo_w2" end LOBBY.guestNameKey = function() return "name_Bo_w2" end '
+             'LOBBY.copyNameKeys = function() return { "name_X_x", "name_Vard_w1" } end ' + again)
+    _poll(game)
+    _poll(game, 6)
+    assert _held(game) == ["/Game/S/C.C"]
+    game.run('PS:AddSkill(BY_PATH["/Game/S/B.B"])')                               # goes on in the copy's own entry
+    _poll(game)
+    kept = game.state()["guestProgression"]
+    assert "/Game/S/B.B" in kept["bo_w2"]["skills"] and "/Game/S/B.B" not in kept["name_Vard_w1"]["skills"]
+    game.run(again)
+    _poll(game)
+    _poll(game, 6)
+    assert _held(game) == ["/Game/S/B.B", "/Game/S/C.C"]

@@ -45,8 +45,11 @@
 --   friendspawn the death screen offers to come back beside another player
 --            (death.lua). On by default, as it was before the setting; off,
 --            only the boat (or the world's start without one) and a backup
---            station in range are offered (user 2026-12-20). Last in the
---            hset line. File key "respawnAtPlayers".
+--            station in range are offered (user 2026-12-20). File key
+--            "respawnAtPlayers".
+--   solid    players block each other (peers.lua). On by default, as it was
+--            before the setting; off, each walks through the others (user
+--            2027-01-01). Last in the hset line. File key "playersCollide".
 --
 -- The host keeps its values in its state.json ("hostSettings", store.lua), like the
 -- player name (lobby.lua). They go to the guests as "hset" when one changes
@@ -83,11 +86,11 @@ M.FRESH = 2
 -- save, a hitch) is not the guest's silence: a 10 s freeze counts as 1 s.
 M.STEP_MAX = 1
 
-M.DEFAULTS = { debuglog = false, hints = true, ping = 0, silence = 0, max = MAX_PLAYERS, skills = true, autosave = 10, savenote = true, zone = 300, autokeep = 5, respawn = 300, boatsafe = true, friendspawn = true }
+M.DEFAULTS = { debuglog = false, hints = true, ping = 0, silence = 0, max = MAX_PLAYERS, skills = true, autosave = 10, savenote = true, zone = 300, autokeep = 5, respawn = 300, boatsafe = true, friendspawn = true, solid = true }
 -- The order of the hset fields and of the page's rows.
-local KEYS = { "debuglog", "hints", "ping", "silence", "max", "skills", "autosave", "savenote", "zone", "autokeep", "respawn", "boatsafe", "friendspawn" }
+local KEYS = { "debuglog", "hints", "ping", "silence", "max", "skills", "autosave", "savenote", "zone", "autokeep", "respawn", "boatsafe", "friendspawn", "solid" }
 local function isBool(key)
-    return key == "debuglog" or key == "hints" or key == "skills" or key == "savenote" or key == "boatsafe" or key == "friendspawn"
+    return key == "debuglog" or key == "hints" or key == "skills" or key == "savenote" or key == "boatsafe" or key == "friendspawn" or key == "solid"
 end
 -- The names in state.json ("hostSettings", store.lua); the short keys stay the
 -- code's and the hset line's.
@@ -105,6 +108,7 @@ M.FILE_KEYS = {
     respawn = "respawnRangeMeters",
     boatsafe = "protectBoatAtRest",
     friendspawn = "respawnAtPlayers",
+    solid = "playersCollide",
 }
 
 local log = require("log")
@@ -483,6 +487,7 @@ function M.label(key)
     if key == "respawn" then return T("hs_respawn", cur.respawn) end
     if key == "boatsafe" then return T("hs_boatsafe", onOff(cur.boatsafe)) end
     if key == "friendspawn" then return T("hs_friendspawn", onOff(cur.friendspawn)) end
+    if key == "solid" then return T("hs_solid", onOff(cur.solid)) end
     if key == "drift" then return T("hs_drift", driftWord()) end
     if key == "parked" then return T("hs_parked", parkedWord()) end
     if key == "retry" then return T("hs_retry") end
@@ -496,11 +501,11 @@ M.driftWord, M.parkedWord = driftWord, parkedWord
 
 -- For the bug report: one line.
 function M.describe()
-    return string.format("debug %s, hints %s, ping %s, silence %s, max %d, skills %s, autosave %s, zone %d m, %d autosaves kept, respawn %d m, boat protected at rest %s, respawn at players %s%s",
+    return string.format("debug %s, hints %s, ping %s, silence %s, max %d, skills %s, autosave %s, zone %d m, %d autosaves kept, respawn %d m, boat protected at rest %s, respawn at players %s, players collide %s%s",
         cur.debuglog and "on" or "off", cur.hints and "on" or "off",
         cur.ping == 0 and "off" or (cur.ping .. " ms"), cur.silence == 0 and "off" or (cur.silence .. " s"),
         cur.max, cur.skills and "shared" or "own", cur.autosave == 0 and "off" or (cur.autosave .. " min"),
-        cur.zone, cur.autokeep, cur.respawn, cur.boatsafe and "on" or "off", cur.friendspawn and "on" or "off", fromHost and " (from the host)" or "")
+        cur.zone, cur.autokeep, cur.respawn, cur.boatsafe and "on" or "off", cur.friendspawn and "on" or "off", cur.solid and "on" or "off", fromHost and " (from the host)" or "")
 end
 
 return M

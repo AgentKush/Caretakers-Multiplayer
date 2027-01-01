@@ -60,6 +60,7 @@ function piece(id, count, cable)
     function a:GetFullName() return "BP_DynamicMeshActor_C /Game/L.L:Piece" .. id end
     function a:GetClass() return { GetFName = function() return { ToString = function() return "BP_DynamicMeshActor_C" end } end } end
     function a:K2_GetActorLocation() return { X = 0, Y = 0, Z = 0 } end
+    function a:GetAttachParentActor() return nil end
     function a:IsA(c) return cable == true and c.name == "cable" end
     function a:GetComponentByClass(c)
         if c.name == "persist" then return pc end
@@ -116,13 +117,51 @@ def test_a_copy_the_game_threw_out_itself_is_not_sent_as_gone(game):
     game.run('props.thrownOut = function(id) return id == "-500" end')
     game.run("a = piece(-500, 3) b = piece(-501, 3) pickUp(a, 0) pickUp(b, 0) tick()")
     gone = [l for l in game.eval("sent").values() if l.startswith("gone|")]
-    assert gone == ["gone|-501"]
+    assert gone == ["gone|-501|BP_DynamicMeshActor_C|"]
 
 
 def test_a_crossing_gone_from_a_higher_slot_keeps_the_item(game):
     game.run(SETUP)
     game.run("a = piece(-500, 3) pickUp(a, 3) tick() goneFrom(-500, 3)")
     assert _removed(game) == []
+
+
+def test_three_players_at_one_piece_the_lowest_slot_keeps_it_in_either_order(game):
+    # The note of the own removal went with the first gone: 4's first and then
+    # 2's, and players 2 and 3 both had the stack.
+    for order in ("goneFrom(-500, 2) goneFrom(-500, 4)", "goneFrom(-500, 4) goneFrom(-500, 2)"):
+        game.run("package.loaded.props = nil")
+        game.run(SETUP)
+        game.run("NET.me = 3 a = piece(-500, 3) pickUp(a, 3) tick() " + order)
+        assert _removed(game) == [3], order
+
+
+def test_given_back_once_whatever_is_picked_up_meanwhile(game):
+    # Four at one piece: with 3's gone the same stack was taken out a second time,
+    # out of what player 4 had picked up elsewhere since.
+    game.run(SETUP)
+    game.run("NET.me = 4 a = piece(-500, 3) pickUp(a, 3) tick() goneFrom(-500, 2) b = piece(-501, 3) pickUp(b, 3) goneFrom(-500, 3)")
+    assert _removed(game) == [3]
+
+
+def test_of_three_the_lowest_slot_gives_nothing_back(game):
+    game.run(SETUP)
+    game.run("a = piece(-500, 3) pickUp(a, 3) tick() goneFrom(-500, 3) goneFrom(-500, 4)")
+    assert _removed(game) == []
+
+
+def test_the_third_players_gone_takes_no_other_piece_at_the_place(game):
+    # Without the note it was looked for by its place, and a piece like it
+    # within a metre went as well.
+    game.run(SETUP)
+    game.run('''
+        looks = 0
+        package.loaded.drops = { LOOSE = { GONE = 100 }, nearLoose = function() looks = looks + 1 return nil end }
+        function at(slot) props.handle({ "gone", "1", "-500", "BP_DynamicMeshActor_C", "1", "2", "3", "/Game/Scrap", from = slot }) end
+        NET.me = 3 a = piece(-500, 3) pickUp(a, 3) tick() at(2) at(4)
+    ''')
+    assert _removed(game) == [3]
+    assert game.eval("looks") == 0
 
 
 def test_a_gone_after_the_window_is_no_race(game):
@@ -214,7 +253,7 @@ def test_the_end_of_a_creature_another_game_runs_is_not_sent_as_gone(game):
     game.run('require("log").debugOn = true')
     game.run('package.loaded.npc = { endNotTold = function(a) if a.id == -500 then return "hidden here" end end }')
     game.run("a = piece(-500, 0) b = piece(-501, 0) pickUp(a, 0) pickUp(b, 0) tick()")
-    assert _gone(game) == ["gone|-501"]
+    assert _gone(game) == ["gone|-501|BP_DynamicMeshActor_C|"]
     game.run('package.loaded.npc = nil')
 
 
@@ -222,5 +261,5 @@ def test_a_creature_this_game_runs_and_a_failing_question_are_sent(game):
     game.run(SETUP)
     game.run('package.loaded.npc = { endNotTold = function(a) if a.id == -500 then error("gone") end return nil end }')
     game.run("a = piece(-500, 0) b = piece(-501, 0) pickUp(a, 0) pickUp(b, 0) tick()")
-    assert sorted(_gone(game)) == ["gone|-500", "gone|-501"]
+    assert sorted(_gone(game)) == ["gone|-500|BP_DynamicMeshActor_C|", "gone|-501|BP_DynamicMeshActor_C|"]
     game.run('package.loaded.npc = nil')

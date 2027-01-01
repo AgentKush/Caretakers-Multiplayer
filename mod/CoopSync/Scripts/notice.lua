@@ -214,6 +214,10 @@ function M.questStep(name) add("ntc_queststep", name) end
 -- and was got out again at once; says who has it.
 function M.steers(name) add("ntc_steers", name) end
 
+-- The world could not be saved, so the one picked is not loaded, and the window that would
+-- ask about it is closed (mpwindow.lua).
+function M.saveFailed() add("save_failed") end
+
 -- Every tick. inWorld: settled in the world (main.lua); notes only then.
 function M.tick(now, inWorld)
     ready = inWorld and true or false

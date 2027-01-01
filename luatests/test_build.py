@@ -273,3 +273,46 @@ def test_a_module_is_still_made_by_its_class(game):
     game.run('bp("3:9", 3, 300) built("3:9", "/Game/Modules/BP_Module_Solar.BP_Module_Solar_C", "3:777", "/Game/Items/Item_Solar.Item_Solar", 3)')
     assert game.eval('#made') == 0 and game.eval('actors[L .. "Spawned_1"].alive') is True
 
+
+# A module whose component names its item, and items the game knows.
+ITEM = '''
+local plainItem = function(path, kind) local i = actor(path, kind, 0, nil, false)
+    function i:IsA(c) return c == KIND and kind == "/Script/Voyage.VoyageItem" end return i end
+KIND = { IsValid = function() return true end }
+actors["/Script/Voyage.VoyageItem"] = KIND
+STOCK = plainItem("/Game/Items/Item_Solar.Item_Solar", "/Script/Voyage.VoyageItem")
+BIG = plainItem("/Game/Items/NWG/Item_Solar20.Item_Solar20", "/Script/Voyage.VoyageItem")
+PATTERN = plainItem("/Game/Items/Pattern_Solar.Pattern_Solar", "/Script/Voyage.VoyagePattern")
+COMP = { IsValid = function() return true end, ItemAsset = STOCK }
+local spawn = LIB.SpawnRuntimeActorFromClass
+function LIB:SpawnRuntimeActorFromClass(world, c, t)
+    local a = spawn(self, world, c, t)
+    local get = a.GetComponentByClass
+    function a:GetComponentByClass(k) if k == MODCOMP then return COMP end return get(self, k) end
+    return a
+end
+function built(item)
+    build.handle({ "built", "x", "2:7", "/Game/Modules/BP_Module_Solar.BP_Module_Solar_C",
+        "300", "0", "0", "0", "0", "0", "2:600", item, "-", "0", "0", "0", "0", "0", "0", from = 2 })
+    return COMP.ItemAsset.path
+end
+'''
+
+
+def test_a_built_module_carries_the_item_it_was_built_from(game):
+    """A mod's bigger cable extenders are the game's own class and told apart
+    only by the item: they stood in the other games as plain 4 port ones, and
+    no cable fitted their other ports (NWG Extender Pack, 2026-12-30)."""
+    _start(game)
+    game.run(ITEM)
+    assert game.eval('built("/Game/Items/NWG/Item_Solar20.Item_Solar20")') == "/Game/Items/NWG/Item_Solar20.Item_Solar20"
+
+
+def test_a_pattern_or_an_unknown_item_leaves_the_modules_own(game):
+    _start(game)
+    game.run(ITEM)
+    own = "/Game/Items/Item_Solar.Item_Solar"
+    assert game.eval('built("/Game/Items/Item_Solar.Item_Solar")') == own
+    assert game.eval('built("/Game/Items/Pattern_Solar.Pattern_Solar")') == own
+    assert game.eval('built("/Game/Items/Gone/Item_Nowhere.Item_Nowhere")') == own
+    assert "is not in this game" in "\n".join(table(game.eval("logged")))

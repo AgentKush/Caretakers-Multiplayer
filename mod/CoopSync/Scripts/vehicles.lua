@@ -147,6 +147,19 @@ local function isA(a, className)
     return cls ~= nil and cls:IsValid() and a:IsA(cls)
 end
 
+-- props.lua: a vehicle another game runs. Its end here is a lost copy's (one left
+-- behind by a boat it followed was destroyed by the game, and told, it was taken from
+-- the player who had it: upstream 0.2.65). Nobody's yet: the host's, whose save has it.
+-- wireId: its name in every game. props.lua has it from before it freed the id: asked
+-- after that, a vehicle built this session was looked up by its bare id, as nobody's.
+function M.notMine(a, wireId)
+    if not isA(a, VEHICLE_CLASS) or isA(a, BOAT_CLASS) or isA(a, DRONE_CLASS) then return false end
+    -- (One placed in the level goes by its path there, and by its save id here.)
+    local key = wireId and wireId:sub(1, 1) ~= "/" and "v" .. wireId or keyOf(a)
+    if not key or owner[key] == "me" then return false end
+    return owner[key] ~= nil or not net.isHost()
+end
+
 local function scan()
     lastScan = now()
     local fresh = {}

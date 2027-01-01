@@ -800,14 +800,15 @@ def test_without_steam(tmp_path, kind):
     assert _in(b) == ["steam|0|world|state|nosteam|0", "steam|0|world|sent|5|0", "steam|0|world|state|off|0"]
 
 
-def test_bridge_does_not_log_a_chat_line_it_trips_over(tmp_path, capsys):
+@pytest.mark.parametrize("line", [f"steam|1|world|say|5|{SECRET}", f"chat|1|{SECRET}"])
+def test_bridge_does_not_log_a_chat_line_it_trips_over(tmp_path, capsys, monkeypatch, line):
     link = coopnet.NoSteamLink("no client")
 
     def world(args):
         raise ValueError(SECRET)
-    link.world = world
     b = _bridge(tmp_path, link)
-    _lua(b, f"steam|1|world|say|5|{SECRET}")
+    monkeypatch.setattr(b, "from_lua", world)
+    _lua(b, line)
     b.step()
     out = capsys.readouterr().out
     assert "ValueError" in out and SECRET not in out

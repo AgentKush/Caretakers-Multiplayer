@@ -67,6 +67,13 @@ def _far(game, cls, name, metres):
     return game.eval("props.farAway(a)")
 
 
+def test_a_sea_mine_shot_from_far_off_is_removed_for_the_others(game):
+    # Shot at 40 m it was taken for unloaded and stayed for everybody else.
+    game.run(SETUP)
+    assert _far(game, "BP_SeaMine_C", "BP_SeaMine_C_4", 40) is False
+    assert _far(game, "BP_SeaMine_C", "BP_SeaMine_C_4", 250) is True
+
+
 def test_egg_sacks_count_as_removed_up_to_200_m(game):
     # Night water sacks around the moored boat went 30-90 m from the host and
     # were taken for unloads: the guests kept them (2026-12-16).

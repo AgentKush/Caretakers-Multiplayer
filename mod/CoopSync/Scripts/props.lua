@@ -171,6 +171,11 @@ function IX.reset()
     -- our id -> when its thing was destroyed here, for one that has a name
     -- (toPeer, joinNames): see queueForJoiner.
     IX.endedAt = {}
+    -- our id -> true for a thing of a level instance that ended here: the save does
+    -- not know the level's own things, loaded or not (measured 2026-12-29), and the
+    -- level makes them again (M.keepGone).
+    IX.levelIds = {}
+    if IX.placeGone then IX.placeGone.reset() IX.waitedAt = {} end
     -- wire id -> the weld this game last sent for it (IX.toldThere).
     IX.told = {}
     IX.ownGone, IX.dropNext = {}, {}
@@ -316,6 +321,10 @@ local function indexOne(pc)
         -- the next pass: a new one may get its owner yet.
         local okO, owner = pcall(function() return pc:GetOwner() end)
         if not (okO and alive.of(owner)) then return end
+        -- The one that ended: valid for up to a minute more, and found after the
+        -- one its level loaded again it stood for the id in place of that.
+        local dead = IX.RELOAD.dead[addr]
+        if dead and (dead.name == owner:GetFullName() or IX.endedName(owner)) then return end
         local okId, pid = pcall(idOf, pc)
         if okId and pid then
             -- Renamed by the game since we last saw it: linked on (stableId).
@@ -324,6 +333,7 @@ local function indexOne(pc)
             local before = byId[pid]
             byId[pid] = pc indexed[addr] = raw
             if fresh then require("pending").hurry("gone", pid) end
+            if fresh and pid:find("_LevelInstance_", 1, true) then IX.RELOAD.seen[pid] = now() end
             if fresh and IX.restAt[pid] and IX.backToRest then
                 local okB, errB = pcall(IX.backToRest, pid, pc)
                 if not okB then log.error("rest error: %s", tostring(errB)) end
@@ -398,8 +408,11 @@ end
 
 -- Has this game's world the thing, loaded or not? Asked of the game's own
 -- records (native.saveHas), for one that was not found.
-function M.savedHere(id)
-    local l = math.tointeger(tonumber(M.localIdOf(id) or ""))
+function M.findLocal(id) return findLocal(id) end
+function M.savedHere(id) return M.recorded(M.localIdOf(id)) end
+-- The same for this game's own save id, whatever its name in the others.
+function M.recorded(localId)
+    local l = math.tointeger(tonumber(localId or ""))
     if not l then return false end
     local ok, has = pcall(function() return native.saveHas(native.first("VoyagePersistentSubsystem"), l) end)
     return ok and has == true
@@ -409,9 +422,10 @@ end
 -- when it is (pending.lua), else it was back for this player alone. One flew
 -- 1.5 km off, the other took a cable away meanwhile, and the first came back
 -- to a cable nobody else had (two copies on one PC, 2026-12-19). True when kept.
-function M.keepGone(id)
-    if not M.savedHere(id) then return false end
-    require("pending").add("gone", M.localIdOf(id), "l", true)
+-- place: what it is over there (IX.otherThing), or nil.
+function M.keepGone(id, place)
+    if not (M.savedHere(id) or IX.levelIds[M.localIdOf(id) or ""]) then return false end
+    require("pending").add("gone", M.localIdOf(id), IX.kindText("l", id, place), true)
     return true
 end
 
@@ -510,7 +524,7 @@ function M.restTick() IX.restTickAt = -100 IX.restTick() end
 function M.endIsQuiet(actor) IX.quiet[actor:GetAddress()] = true end
 -- Marks an actor as held by this player (the grab code; tests), or as broken
 -- by it (drops.lua, the game's scrap call).
-function M.touch(actor) IX.touched[actor:GetAddress()] = true end
+function M.touch(actor) IX.touched[actor:GetAddress()] = now() end
 -- The address of the actor the own player holds now, or nil (drops.nearLoose
 -- never takes that one for another player's piece).
 function M.grabbedOwnerAddr()
@@ -535,7 +549,33 @@ local goneQueue = {}
 -- the piece that was broken stayed for the others (told by drops.lua's scrap
 -- hook and props.touch now). Its id alone could also have named another
 -- thing in the other game. Fields, not locals (Lua's 200-local limit).
-M.NOT_TOLD = { BP_Actor_Recycler_C = true }
+-- The placeholder barge is how a game shows its unloaded boat: it ends whenever the
+-- boat loads, and was told on each trip back to it (seen in the game 2026-12-29).
+M.NOT_TOLD = { BP_Actor_Recycler_C = true, BP_Boat_Barge_PlaceHolder_C = true }
+-- A vehicle another game runs that ends here is told only if it was taken apart here:
+-- that helper ends at the same moment beside it (upstream 0.3.00-n1, report
+-- 20261228-135537: the host cut the gyro up, the guest still had it and did so too).
+IX.CUT = { held = {}, done = {}, REACH = 1500, WAIT = 1 }
+function IX.cutFlush()
+    local C = IX.CUT
+    for i = #C.held, 1, -1 do
+        local v, cut = C.held[i], false
+        for _, d in ipairs(C.done) do
+            local dx, dy, dz = d.l.X - v.l.X, d.l.Y - v.l.Y, d.l.Z - v.l.Z
+            if math.abs(d.t - v.t) <= C.WAIT and dx * dx + dy * dy + dz * dz <= C.REACH ^ 2 then cut = true end
+        end
+        if cut then
+            table.remove(C.held, i)
+            goneQueue[#goneQueue + 1] = v.g
+        elseif now() - v.t > C.WAIT then
+            table.remove(C.held, i)
+            log("vehicle gone here, but not driven or taken apart here: not told to the others: %s", v.g.name)
+        end
+    end
+    for i = #C.done, 1, -1 do
+        if now() - C.done[i].t > 2 * C.WAIT then table.remove(C.done, i) end
+    end
+end
 function M.muteGone(seconds) muteUntil = os.time() + seconds end
 
 -- Two players take the same piece within the network delay: each game
@@ -580,12 +620,19 @@ end
 function IX.crossedGone(id, from)
     local e = IX.ownGone[id]
     if not e then return false end
-    IX.ownGone[id] = nil
-    if e.cable or not from or now() - e.at > IX.RACE_SECONDS then return false end
+    if e.cable or not from or now() - e.at > IX.RACE_SECONDS then
+        IX.ownGone[id] = nil
+        return false
+    end
+    -- The note stays for the whole window: a third player may have taken the
+    -- piece as well. Dropped at the first gone, the next one found none, and
+    -- two players kept the item, or a piece like it next to it went too.
+    if e.given then return true end
     if not (net.me and from < net.me) then
         log("gone message for %s from player %d crossed my removal: I keep it", id, from)
         return true
     end
+    e.given = true
     local taken = 0
     if e.item then
         local okR, errR = pcall(function()
@@ -874,27 +921,47 @@ end
 -- for unloads, and stayed at the guest with what hatched from them (40 in a
 -- quarter of an hour, 2026-12-16: "for the guest the enemies are back").
 CFG.GONE_FAR, CFG.GONE_FAR_PLACED = 3000, 20000
+function IX.farLimit(actor)
+    local limit = CFG.GONE_FAR
+    pcall(function()
+        local cls = actor:GetClass():GetFName():ToString()
+        -- A cable is as long as 50 m and more, and stands where its first
+        -- end is: rolled up from the other one it was taken for unloaded.
+        if cls:find("^BP_NPC_") or cls:find("^BP_ModuleCable_") or cls:find("^BP_MountedCable_") or cls:lower():find("eggsack", 1, true)
+            -- One shot 40 m off stayed for the others (upstream 0.2.65).
+            or cls:find("^BP_SeaMine")
+            or actor:GetFName():ToString():find("_UAID_", 1, true) then
+            limit = CFG.GONE_FAR_PLACED
+        end
+    end)
+    return limit
+end
 function IX.farAway(actor)
     local far = false
     pcall(function()
         local pawn = localPC().Pawn
         local a, b = pawn:K2_GetActorLocation(), actor:K2_GetActorLocation()
         local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-        local limit = CFG.GONE_FAR
-        pcall(function()
-            local cls = actor:GetClass():GetFName():ToString()
-            -- A cable is as long as 50 m and more, and stands where its first
-            -- end is: rolled up from the other one it was taken for unloaded.
-            if cls:find("^BP_NPC_") or cls:find("^BP_ModuleCable_") or cls:find("^BP_MountedCable_") or cls:lower():find("eggsack", 1, true)
-                or actor:GetFName():ToString():find("_UAID_", 1, true) then
-                limit = CFG.GONE_FAR_PLACED
-            end
-        end)
+        local limit = IX.farLimit(actor)
         far = dx * dx + dy * dy + dz * dz > limit * limit
     end)
     return far
 end
 M.farAway = IX.farAway
+-- The same for one that ended a while ago (g.at, on boat g.boat g.off from its middle):
+-- whether this player is too far off by now to know what became of it.
+function IX.farFrom(g)
+    local ok, far = pcall(function()
+        local a, l, limit = localPC().Pawn:K2_GetActorLocation(), g.at, g.limit
+        if g.boat then
+            local b = package.loaded.boat.find(g.boat)
+            if not b then return true end
+            l, limit = b:K2_GetActorLocation(), limit + g.off
+        end
+        return (a.X - l.X) ^ 2 + (a.Y - l.Y) ^ 2 + (a.Z - l.Z) ^ 2 > limit ^ 2
+    end)
+    return ok and far
+end
 
 -- A shared piece came to rest on land here (the owner's rest, or this game's
 -- own piece once still): its place is kept. Robot_38 lay in a cave in both
@@ -966,12 +1033,15 @@ end
 
 -- "class|x|y|z|item" for a loose piece of loot (a dynamic mesh actor showing
 -- an item), the place a gone carries when the others may not know its id.
-function IX.loosePlace(actor)
+function IX.looseItem(actor)
     local dyn = IX.cls("/Script/Voyage.VoyageDynamicMeshActor")
     if not (dyn and dyn:IsValid() and actor:IsA(dyn)) then return nil end
     local it = actor.CurrentVisualizeItem
     if not (it and it:IsValid()) then return nil end
-    local path = it:GetFullName():match("%S+%s+(%S+)")
+    return it:GetFullName():match("%S+%s+(%S+)")
+end
+function IX.loosePlace(actor)
+    local path = IX.looseItem(actor)
     if not path then return nil end
     local l = actor:K2_GetActorLocation()
     return string.format("%s|%.0f|%.0f|%.0f|%s", actor:GetClass():GetFName():ToString(), l.X, l.Y, l.Z, path)
@@ -995,6 +1065,7 @@ local function onEndPlay(ctx, reason)
     -- linked that one to this object's wire id.
     if okP and pc then
         local okA, addr = pcall(function() return pc:GetAddress() end)
+        local okI, id
         -- The index forgets it as well. The game leaves what it unloads as an
         -- empty shell (the component still valid, its owner null) until the
         -- next collection, up to a minute, while the thing itself may be back
@@ -1006,7 +1077,7 @@ local function onEndPlay(ctx, reason)
             IX.compNames[name] = true
             pcall(function() native.saveNames(native.first("VoyagePersistentSubsystem"), pc) end)
         end
-        local okI, id = pcall(idOf, pc)
+        okI, id = pcall(idOf, pc)
         if okI and id then
             local hit = byId[id]
             if hit and hit:GetAddress() == addr then byId[id] = nil end
@@ -1017,7 +1088,14 @@ local function onEndPlay(ctx, reason)
             end
             if r == CFG.END_DESTROYED and (w or IX.joinNames[id]) then IX.endedAt[id] = now() end
         end
-        if okA and addr then known[addr], indexed[addr] = nil, nil end
+        if okA and addr then
+            known[addr], indexed[addr] = nil, nil
+            local okF, full = pcall(function() return actor:GetFullName() end)
+            if okF and full:find("_LevelInstance_", 1, true) then
+                if okI and id and tonumber(id) then IX.levelIds[id] = true end
+                if r == CFG.END_DESTROYED then IX.RELOAD.dead[addr] = { name = full, t = now() } end
+            end
+        end
     end
     -- The actor's address is free as well, and for every reason too: the two
     -- marks kept by it were cleared only further down, for a destroy that got
@@ -1034,6 +1112,13 @@ local function onEndPlay(ctx, reason)
     if os.time() < muteUntil then return end
     if onPlayerBody(actor) then return end
     if not (okP and pc) then return end
+    local okH, helper = pcall(function() return actor:GetClass():GetFName():ToString() == "BP_Actor_Recycler_C" end)
+    if okH and helper then
+        pcall(function()
+            local l = actor:K2_GetActorLocation()
+            IX.CUT.done[#IX.CUT.done + 1] = { l = { X = l.X, Y = l.Y, Z = l.Z }, t = now() }
+        end)
+    end
     -- Removed here for another player's gone by place (IX.goneByPlace): the
     -- removal came from there and is not sent back.
     if quiet then return end
@@ -1068,7 +1153,8 @@ local function onEndPlay(ctx, reason)
     -- the rest of the session. A save object sharing the id stayed unreachable
     -- (the guest's barrel was not found at the host after the host's scraps with
     -- the same id went, and a throw of it did nothing, 2026-12-07).
-    if ownNew[id] then
+    local own = ownNew[id]
+    if own then
         ownNew[id] = nil
         M.version = M.version + 1
     end
@@ -1107,6 +1193,29 @@ local function onEndPlay(ctx, reason)
         -- broken by this player: item and place go with it.
         local okL, loose = pcall(IX.loosePlace, actor)
         if okL and loose then g.place = loose end
+    end
+    if wireId == id and not g.place and tonumber(id) then
+        -- What it is, for the others to check: their thing of that number can be
+        -- another one (IX.otherThing). Without a place, so none is taken by place.
+        local okK, kind = pcall(function()
+            return actor:GetClass():GetFName():ToString() .. "|" .. (IX.looseItem(actor) or "")
+        end)
+        if okK then g.kind = kind end
+    end
+    pcall(function()
+        local l = actor:K2_GetActorLocation()
+        g.at = { X = l.X, Y = l.Y, Z = l.Z }
+    end)
+    -- For a thing of a level that may be back at once (IX.RELOAD).
+    g.limit, g.own, g.peerName, g.endedAt = IX.farLimit(actor), own, toPeer[id], IX.endedAt[id]
+    g.mine = touched and now() - touched <= IX.RELOAD.MINE
+    local vm = package.loaded.vehicles
+    if vm and vm.notMine and g.at then
+        local okV, theirs = pcall(vm.notMine, actor, wireId)
+        if okV and theirs then
+            IX.CUT.held[#IX.CUT.held + 1] = { g = g, l = g.at, t = now() }
+            return
+        end
     end
     goneQueue[#goneQueue + 1] = g
     local okN, errN = pcall(IX.noteOwnGone, actor, wireId)
@@ -1166,14 +1275,167 @@ function IX.listenPlayed()
     end
 end
 
+-- The boat's level (its crates, furniture, modules) loads again under a new name when
+-- the player comes back from far away, and its things end play as destroyed right
+-- beside the player: the host told two of the boat's crates as gone on each trip
+-- (upstream 0.2.55; they were back after more than 5 s once). A thing of a level
+-- instance is told only when nothing with its id is back after WAIT seconds; one the
+-- player just took or broke at once. Until then it counts as here: it keeps its names,
+-- and another player's removal of it waits and is done when it comes back. If the
+-- player has left the place meanwhile, or the world, nobody can tell a removal from an
+-- unload, and only what the game called destroyed for good is told.
+IX.RELOAD = { WAIT = 15, MOST = 30, LOOK = 1, LOOK_PATH = 5, MINE = 5, BOAT = 10000, DEAD = 120, list = {}, dead = {}, seen = {} }
+-- The game renames what it destroyed to 32 hex digits (measured upstream, 2026-12-28).
+function IX.endedName(actor)
+    local n = actor:GetFName():ToString()
+    return #n == 32 and n:find("^%x+$") ~= nil
+end
+-- drops.lua: a piece just taken away is valid for up to a minute more, and was
+-- found again at its place for the next removal there.
+M.endedName = IX.endedName
+function IX.samePath(path) return (path:gsub("_LevelInstance_%d+%.", "_LevelInstance_#.")) end
+function IX.isLevels(g)
+    return g.id ~= "0" and not g.took and not g.mine and g.name:find("_LevelInstance_", 1, true) ~= nil
+end
+-- Its names, freed as it ended (onEndPlay): given back, or freed after all.
+function IX.reloadNames(g, back)
+    local id, w = g.id, g.peerName
+    if w and toPeer[id] == w then IX.localOf[w] = back and id or nil end
+    IX.endedAt[id] = not back and g.endedAt or nil
+    if g.own then
+        ownNew[id] = back or nil
+        M.version = M.version + 1
+    end
+end
+function IX.reloadHold(g)
+    local R = IX.RELOAD
+    g.waited, g.actor, g.since = true, g.addr, now()
+    g.look = now() + (tonumber(g.id) and R.LOOK or R.LOOK_PATH)
+    IX.ownGone[g.wireId] = nil           -- not known to be this game's removal
+    IX.reloadNames(g, true)
+    -- The boat sails on with its things: the place is told by the boat then.
+    pcall(function()
+        local best = R.BOAT
+        for key, b in pairs(package.loaded.boat.list()) do
+            local l = b:K2_GetActorLocation()
+            local d = math.sqrt((l.X - g.at.X) ^ 2 + (l.Y - g.at.Y) ^ 2 + (l.Z - g.at.Z) ^ 2)
+            if d < best then best, g.boat, g.off = d, key, d end
+        end
+    end)
+    R.list[#R.list + 1] = g
+end
+function IX.reloadOf(wireId)
+    for _, g in ipairs(IX.RELOAD.list) do if g.wireId == wireId then return g end end
+    -- Ended in this very tick, not looked at yet (flushGone).
+    for _, g in ipairs(goneQueue) do
+        if g.wireId == wireId and not g.waited and IX.isLevels(g) and not IX.PLAYED.took[g.addr or 0] then return g end
+    end
+end
+-- Another player's removal that waited for g: done as if it came now, under the name
+-- the thing has there; kept for later where it is not here (M.keepGone).
+function IX.reloadTheirs(g, name)
+    local e = g.theirs
+    if not e then return end
+    g.theirs = nil
+    local was = IX.replaying
+    IX.replaying = true                 -- looked for long enough: not parked
+    local ok, err = pcall(IX.handleGone, name or g.wireId, e.from, nil, e.place)
+    IX.replaying = was
+    if not ok then log.error("gone error: %s", tostring(err)) end
+end
+-- g did not come back. True when this game's own removal is still to be told: nobody
+-- else took it, or what they took under its number was another thing.
+function IX.reloadOver(g)
+    local class = g.theirs and (g.theirs.place and g.theirs.place[1] or "")
+    IX.reloadTheirs(g)
+    IX.reloadNames(g, false)
+    return not class or class ~= "" and class ~= g.name:match("^%S+")
+end
+-- The component that is back, or nil and whether the index has not looked yet. A
+-- thing placed in the level goes by its path, with the instance's number in it, which
+-- is another one after the reload: paths holds those (made once per flush), but for
+-- what was here before: the same level can stand in two places.
+function IX.reloadBack(g, paths)
+    local function other(pc)
+        local ok, res = pcall(function()
+            local o = pc:GetOwner()
+            return alive.of(o) and not IX.endedName(o) and (o:GetFullName() ~= g.name or o:GetAddress() ~= g.actor)
+        end)
+        return ok and res
+    end
+    local pc = findLocal(g.id)
+    local unsure = not pc and IX.unsure
+    if pc and other(pc) then return pc end
+    if not tonumber(g.id) then
+        if not paths.made then
+            paths.made = true
+            for k, c in pairs(byId) do
+                if k:find("_LevelInstance_", 1, true) then
+                    local p = IX.samePath(k)
+                    paths[p] = paths[p] or {}
+                    table.insert(paths[p], { c = c, at = IX.RELOAD.seen[k] or -1 })
+                end
+            end
+        end
+        for _, e in ipairs(paths[IX.samePath(g.id)] or {}) do
+            if e.at >= g.since and other(e.c) then return e.c end
+        end
+    end
+    return nil, unsure
+end
+-- What waited long enough and is not back, into the queue.
+function IX.reloadFlush()
+    local R, t, paths = IX.RELOAD, now(), {}
+    for addr, d in pairs(R.dead) do if t - d.t > R.DEAD then R.dead[addr] = nil end end
+    for i = #R.list, 1, -1 do
+        local g = R.list[i]
+        if t >= g.look then
+            g.look = t + (tonumber(g.id) and R.LOOK or R.LOOK_PATH)
+            local pc, unsure = IX.reloadBack(g, paths)
+            if pc then
+                table.remove(R.list, i)
+                if log.debugOn then log.debug("gone but loaded again (its level), not told: %s (id %s)", g.name, g.id) end
+                IX.reloadTheirs(g, not tonumber(g.id) and idOf(pc) or nil)
+            elseif t - g.since >= R.MOST or t - g.since >= R.WAIT and not unsure then
+                table.remove(R.list, i)
+                -- The level brings its own copy of a thing back on each load, and the
+                -- game takes that away again when the thing was moved off or removed:
+                -- known to the save, it is somewhere else.
+                local elsewhere = not g.played and tonumber(g.id) and M.savedHere(g.wireId)
+                if not IX.reloadOver(g) then
+                    log.debug("gone message for %s: gone here too", g.wireId)
+                elseif elsewhere then
+                    if log.debugOn then log.debug("gone, but the save has it, not told: %s (id %s)", g.name, g.id) end
+                elseif g.played or not IX.farFrom(g) then
+                    goneQueue[#goneQueue + 1] = g
+                elseif log.debugOn then
+                    log.debug("gone, and this player has left the place: counted as unloading: %s (id %s)", g.name, g.id)
+                end
+            end
+        end
+    end
+end
+-- This game leaves the world: only what is sure.
+function IX.reloadLeave()
+    local list = IX.RELOAD.list
+    IX.RELOAD.list = {}
+    for _, g in ipairs(list) do
+        if IX.reloadOver(g) and g.played then pcall(net.send, "gone", g.wireId, g.place or g.kind) end
+    end
+end
+
 local function flushGone()
     local C = IX.PLAYED
+    IX.reloadFlush()
     IX.listenPlayed()
+    IX.cutFlush()
     local q = goneQueue
-    local played, took, rest = 0, 0, 0
+    local played, took, rest, late = 0, 0, 0, 0
     for _, g in ipairs(q) do
-        if g.addr and C.at[g.addr] then
-            if C.took[g.addr] then took = took + 1 end
+        if g.waited then
+            if g.played then played = played + 1 else late = late + 1 end
+        elseif g.addr and C.at[g.addr] then
+            if C.took[g.addr] then took = took + 1 g.took = true end
             C.at[g.addr], C.took[g.addr] = nil, nil
             g.played = true
             played = played + 1
@@ -1199,9 +1461,19 @@ local function flushGone()
         end
     end
     for _, g in ipairs(q) do
-        if g.played or not mass then
-            if g.place then
-                net.send("gone", g.wireId or wire(g.id), g.place)
+        -- One that waited was counted with those of its own tick then.
+        if not g.played and (g.waited and late > C.MASS or not g.waited and mass) then
+            -- The game unloading: not told. Another player's removal of it counts.
+            if g.theirs then
+                IX.ownGone[g.wireId] = nil
+                IX.reloadNames(g, true)
+                IX.reloadOver(g)
+            end
+        elseif not g.waited and IX.isLevels(g) then
+            IX.reloadHold(g)
+        else
+            if g.place or g.kind then
+                net.send("gone", g.wireId or wire(g.id), g.place or g.kind)
             else
                 net.send("gone", g.wireId or wire(g.id))
             end
@@ -1276,7 +1548,7 @@ end
 -- A hold that outlives PAUSE_MAX was for a world change that never came.
 CFG.PAUSE_MAX = 120
 local armed, live, paused, pausedAt = false, false, false, 0
-function M.pause() live, paused, pausedAt = false, true, os.time() end
+function M.pause() live, paused, pausedAt = false, true, os.time() IX.reloadLeave() end
 function M.arm()
     if paused and os.time() - pausedAt > CFG.PAUSE_MAX then paused = false end
     if not paused then live = true end
@@ -1787,7 +2059,7 @@ M.physState = physState
 -- the copies would rest where an earlier pose put them.
 -- Returns what it read, for a caller that goes on with it (watchTick): the
 -- place in the world, the boat and its key, and the place in the boat's frame
--- (boatAt's; the world place off a boat).
+-- (boatAt's; the world place off a boat), on a boat also its turn in that frame.
 -- inHand: true for the hand ("1"), "load" for what lies on a fork ("2").
 local function sendProp(id, comp, inHand, sure, st)
     st = string.format("%.3f", st or M.frameNow())
@@ -1800,7 +2072,7 @@ local function sendProp(id, comp, inHand, sure, st)
         local rel = kml:MakeRelativeTransform(comp:K2_GetComponentToWorld(), tf)
         local t, r = rel.Translation, kml:Quat_Rotator(rel.Rotation)
         send("prop", id, f1(t.X), f1(t.Y), f1(t.Z), f1(RotP(r)), f1(r.Yaw), f1(r.Roll), key, st, hand)
-        return l, b, key, p
+        return l, b, key, p, r
     end
     local r = comp:K2_GetComponentRotation()
     send("prop", id, f1(l.X), f1(l.Y), f1(l.Z), f1(RotP(r)), f1(r.Yaw), f1(r.Roll), "", st, hand)
@@ -2417,6 +2689,142 @@ local function handOver(id, comp, b, key)
     if log.debugOn then log.debug("crate %s came in over a boat another player is driving, handing over: %s", id, where(root)) end
 end
 
+-- A crate can still fall through the hull of a boat this game moves; under the sea it
+-- was saved there and lost to all (upstream 0.2.82, report 20261220-172346: three large
+-- containers). One that leaves its boat downwards is put back where it last lay still on
+-- it (or first came onto it), set down there and fastened. Not one that went over the
+-- side: nothing of the boat is above that. w.deck = { key, p, r = place and turn in the
+-- boat's frame, lay = it lay still there on something, under, top = the uppermost part of
+-- the boat it went through, in that frame }.
+CFG.FELL_BELOW = 300
+-- Still for this many ticks it lies: the top of a throw is three at most (under 60 cm/s
+-- for 0.12 s).
+CFG.LAY_TICKS = 5
+-- A loose piece that goes up or down on the boat faster than this (cm/s) is no place to
+-- put one on.
+CFG.LOOSE_MAX = 50
+-- One on its way down when its watch ends is followed this much longer (s).
+CFG.FALL_SECONDS = 5
+-- Less the deck's own speed there: in waves that alone may be more. A speed that cannot
+-- be read counts as none.
+function IX.liesOn(c, b, place)
+    local v = 0
+    pcall(function() v = c:GetPhysicsLinearVelocity(FName("None")).Z end)
+    pcall(function() v = v - hullOf(b):GetPhysicsLinearVelocityAtPoint(place, FName("None")).Z end)
+    return math.abs(v) < CFG.LOOSE_MAX
+end
+-- The first part of the boat on the way from one place in its frame down to another:
+-- true and where in the world, false for none, nil when it could not be asked.
+-- loose: a loose piece lying over that part counts as well (the uppermost one).
+function IX.boatHit(b, tf, a1, a2, ignore, loose)
+    local o = {}
+    local col = { R = 0, G = 0, B = 0, A = 0 }
+    local kml = IX.kml()
+    local from, to = kml:TransformLocation(tf, a1), kml:TransformLocation(tf, a2)
+    local ba, level = b:GetAddress(), b:GetFName():ToString() .. "LevelInstance"
+    local skip = { ignore }
+    local onIt
+    -- Not partOfBoat: that asks what a piece stands on, so any loose piece counts (one
+    -- of two thrown over the side came back for the other above it), and it looks one
+    -- step up (a crate on a pallet on deck). What is not the boat is looked through.
+    local ok, res, at = pcall(function()
+        for _ = 1, 12 do
+            if StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(ignore, from, to,
+                0, false, skip, 0, o, true, col, col, 0) ~= true then return false end
+            local h = o.OutHit or o
+            local c = h.Component:get()
+            -- Begun inside it: that is no surface. Not by bStartPenetrating, which reads
+            -- true for every hit (measured in the game 2026-12-29, 130 cm of air before it).
+            local place = h.Distance > 0 and (h.ImpactPoint or h.Location) or nil
+            if c:GetFullName():find(level, 1, true) then return true, onIt or place end
+            local hit = c:GetOwner()
+            local a = hit
+            for _ = 1, 6 do
+                if not (a and a:IsValid()) then break end
+                if a:GetAddress() == ba then return true, onIt or place end
+                a = a:GetAttachParentActor()
+            end
+            if loose and not onIt and place and c:IsSimulatingPhysics(FName("None"))
+                and IX.liesOn(c, b, place) then onIt = place end
+            skip[#skip + 1] = hit
+        end
+        return false
+    end)
+    if ok then return res, at end
+end
+-- Back to d.p, turned as it was there. That is all for one that lay there. Else the place
+-- may be in the air (first seen falling, or the top of a throw, where it hardly moves),
+-- and fastened there it hung over the deck (seen in the game 2026-12-29, 40 cm): it is
+-- set down on the highest thing under its middle and half way out to its sides. Nothing
+-- there (it came past the side and went in under the hull): on what it went through.
+function IX.backOnBoat(b, tf, d, owner)
+    local kml = IX.kml()
+    local place, to = kml:TransformLocation(tf, d.p), nil
+    local ok, err = pcall(function()
+        if d.lay then return end
+        -- Measured turned as on a level boat, so that the box lies along the boat's axes:
+        -- in the world's, a heeling boat's tilt counted twice, in the deck and in the box.
+        -- Not from bounds(): those may be a second old, from where it was. Without
+        -- collision there are none (all 0): then its origin counts as its lowest point.
+        owner:K2_SetActorLocationAndRotation(place, d.r, false, {}, true)
+        local o, e = {}, {}
+        owner:GetActorBounds(true, o, e, false)
+        local c, x = (o.X and o) or o.Origin, (e.X and e) or e.BoxExtent
+        local under, spots = 0, { { 0, 0 } }
+        if x.Z > 0 then
+            under = place.Z - (c.Z - x.Z)
+            local dx, dy = x.X / 2, x.Y / 2
+            spots = { { 0, 0 }, { dx, 0 }, { -dx, 0 }, { 0, dy }, { 0, -dy } }
+        end
+        local top, asked
+        for _, s in ipairs(spots) do
+            local qx, qy = d.p.X + s[1], d.p.Y + s[2]
+            local hit, at = IX.boatHit(b, tf, { X = qx, Y = qy, Z = d.p.Z + stack.ABOVE },
+                { X = qx, Y = qy, Z = CFG.DECK_MIN_Z }, owner, true)
+            asked = asked or hit ~= nil
+            local z = at and kml:InverseTransformLocation(tf, at).Z
+            if z and (not top or z > top) then top = z end
+        end
+        if top then
+            to = kml:TransformLocation(tf, { X = d.p.X, Y = d.p.Y, Z = top + under + 1 })
+        elseif asked and d.top then
+            to = kml:TransformLocation(tf, { X = d.top.X, Y = d.top.Y, Z = d.top.Z + under + 1 })
+        end
+    end)
+    if not ok then log.error("put back on the boat, not set down: %s", tostring(err)) end
+    owner:K2_SetActorLocationAndRotation(to or place, kml:TransformRotation(tf, d.r), false, {}, true)
+end
+function IX.fellThrough(id, w, comp, l)
+    local d = w.deck
+    local b = require("boat").find(d.key)
+    if not (b and b:IsValid()) then w.deck = nil return false end
+    local tf = b:GetTransform()
+    local rel = IX.kml():InverseTransformLocation(tf, l)
+    if rel.Z >= d.p.Z then return false end
+    -- Asked once, as it leaves: the boat sails on over what it lost.
+    if d.under == nil then
+        local under, at = IX.boatHit(b, tf, { X = rel.X, Y = rel.Y, Z = d.p.Z + 50 }, rel, comp:GetOwner())
+        -- Not known: a crate too many on deck is better than one lost.
+        d.under = under ~= false
+        d.top = at and IX.kml():InverseTransformLocation(tf, at)
+    end
+    if not d.under then w.deck = nil return false end
+    if rel.Z > d.p.Z - CFG.FELL_BELOW then return false end
+    local hull = hullOf(b)
+    if not hull then return false end
+    pcall(M.still.off, comp)
+    IX.backOnBoat(b, tf, d, comp:GetOwner())
+    log("crate %s fell through the boat (%.0f cm), put back on it: %s", id, d.p.Z - rel.Z, where(comp))
+    -- The boat changed hands meanwhile: its game goes on with it.
+    if not ownsBoatPhysics(b, d.key) then handOver(id, comp, b, d.key) return true end
+    fastenWithoutWeld(comp, hull)
+    watching[id] = nil
+    sendProp(id, comp, nil, true)
+    net.send("rest", id)
+    M.noteRested(id, comp)
+    return true
+end
+
 local function watchTick(id, w)
     local comp = w.comp
     -- Destroyed by the game (recycled, picked up): nothing is called through it.
@@ -2435,7 +2843,7 @@ local function watchTick(id, w)
     end
     -- The place, the boat and the place on it as the pose just sent had them:
     -- read again here they were the same, for eleven game calls more.
-    local l, b, key, p = sendProp(id, comp, w.load and "load" or nil)
+    local l, b, key, p, r = sendProp(id, comp, w.load and "load" or nil)
     if log.debugOn and (not w.logAt or now() - w.logAt >= 1) then
         w.logAt = now()
         log.debug("crate %s watched: %s, %s", id, where(comp), physState(comp))
@@ -2448,16 +2856,32 @@ local function watchTick(id, w)
     end
     -- The pose just sent was this game's last for it (see handOver).
     if b and not ownsBoatPhysics(b, key) then handOver(id, comp, b, key) return end
+    if not b and w.deck and IX.fellThrough(id, w, comp, l) then return end
     local moved = 1e9
     if w.last then
         local dx, dy, dz = p.X - w.last.X, p.Y - w.last.Y, p.Z - w.last.Z
         moved = math.sqrt(dx * dx + dy * dy + dz * dz)
     end
     w.last = { X = p.X, Y = p.Y, Z = p.Z }
+    local lies = false
+    if b then
+        -- Not by the way it moved alone: the game shows a falling piece in the same place
+        -- for two ticks and more, at 16 m/s (2026-12-29; put back 270 cm under the deck).
+        lies = moved < CFG.REST_MOVE and IX.liesOn(comp, b, l)
+        if not w.deck or w.deck.key ~= key or lies then
+            w.deck = { key = key, p = w.last, r = Rot(RotP(r), r.Yaw, r.Roll) }
+        end
+        w.deck.under, w.deck.top = nil, nil
+    end
     if moved < CFG.REST_MOVE then w.still = w.still + 1 else w.still = 0 end
+    -- Asleep in the air is still, too.
+    if lies and w.still >= CFG.LAY_TICKS and supported(comp) then w.deck.lay = true end
     -- A crate that landed askew on others may keep trembling; at the end of
     -- the watch it is welded where it is.
     if w.still < CFG.REST_TICKS and now() <= w.untilT then return end
+    -- Given up between the deck and FELL_BELOW it was lost after all.
+    if w.still == 0 and w.deck and now() <= w.untilT + CFG.FALL_SECONDS
+        and (b and p.Z < w.deck.p.Z - 50 or not b and w.deck.under) then return end
     -- Still with nothing under it is not at rest: thrown things were welded 8 m above
     -- the deck (2026-11-19). It gets woken and watched on; at the end it is left loose.
     local floating = not supported(comp)
@@ -3638,7 +4062,7 @@ function IX.ownHand()
             -- (onEndPlay). The game removes loose loot by itself too, many
             -- pieces a second (guest report 2026-12-08); sent by place, those
             -- removed the host's real pieces.
-            pcall(function() IX.touched[comp:GetOwner():GetAddress()] = true end)
+            pcall(function() IX.touched[comp:GetOwner():GetAddress()] = now() end)
             if not id then
                 local okA, aid = pcall(adoptLoose, comp)
                 if okA then id = aid else log("item without save id: %s", tostring(aid)) end
@@ -3922,6 +4346,30 @@ function M.removeQuiet(a)
     require("persist").destroy(a)
 end
 
+-- The boat's own cable sockets are actors that hang on modules built into it.
+-- Gone with such a module, or left on nothing, they stayed behind when the boat
+-- sailed and the cables in them were drawn across the world (upstream 0.2.96).
+-- So they go over to what the module hangs on, where they are.
+function IX.keepSockets(owner)
+    local parent = owner:GetAttachParentActor()
+    if not alive.of(parent) then return end
+    local list = {}
+    owner:GetAttachedActors(list, true, false)
+    for _, e in ipairs(list) do
+        local okG, a = pcall(function() return e:get() end)
+        a = okG and a or e
+        if (alive.class(a) or ""):find("AttachmentVirtualSocketActor", 1, true) then
+            a:K2_AttachToActor(parent, FName("None"), 1, 1, 1, false)
+            log("the cable socket %s now hangs on %s, its module goes", a:GetFName():ToString(), parent:GetFName():ToString())
+        end
+    end
+end
+function IX.destroyModule(owner)
+    local ok, err = pcall(IX.keepSockets, owner)
+    if not ok then log.error("cable sockets of a removed module: %s", tostring(err)) end
+    return require("persist").destroy(owner)
+end
+
 -- Unshared loose loot gone elsewhere (place: class, x, y, z and its item):
 -- this game's own unshared piece of that item at the place (drops.nearLoose),
 -- which has a save id of its own or none. True when it went.
@@ -3941,21 +4389,89 @@ function IX.goneByPlace(id, place)
     return true
 end
 
+-- Whether owner, found here under a bare number, is another thing than the one gone
+-- over there: both games hand out the same new save ids, and the removal took whatever
+-- had that number here (upstream 0.2.60). Then what it is here, else nil. A thing
+-- linked to that id on purpose (a copy, the host's id map) is not asked about.
+function IX.otherThing(id, owner, place)
+    local class = place and place[1]
+    if not class or class == "" or aliased[id] or saved[id] then return nil end
+    return IX.otherKind(owner, class, place[5])
+end
+function IX.otherKind(owner, class, item)
+    local here = owner:GetClass():GetFName():ToString()
+    if here ~= class then return here end
+    local own = item and item ~= "" and IX.looseItem(owner)
+    return own and own ~= item and own or nil
+end
+-- The same for a removal that is kept (pending.lua): "l" or "", then class and item.
+function IX.kindText(how, id, place)
+    local class = place and place[1] or ""
+    if class == "" or aliased[id] or saved[id] then return how end
+    return (how or "") .. "@" .. class .. "@" .. (place[5] or "")
+        .. (tonumber(place[2]) and string.format("@%s@%s@%s", place[2], place[3], place[4]) or "")
+end
+
+-- Loose loot known by item and place only, not loaded here (placegone.lua).
+IX.placeGone = require("placegone")
+-- Host: what others took while it was not loaded here is still in the save a joiner
+-- gets, and only this game knows of it. Kept as the lines to send, from when the save
+-- is made: one done here before the joiner is ready is in its save all the same, and a
+-- later one the joiner hears itself (inbox.lua); told twice, it took a second piece.
+-- Kept until the next save: a joiner whose world loads again is ready again.
+IX.waitedAt = {}        -- slot -> list of fields
+function IX.noteWaited(slot)
+    local w = {}
+    IX.waitedAt[slot] = w
+    require("pending").each(function(kind, key, data)
+        if kind == "gonp" then
+            w[#w + 1] = IX.placeGone.fields(key, data)
+        elseif kind == "gone" then
+            local how, class, item = (data or ""):match("^([^@]*)@([^@]*)@([^@]*)")
+            how = how or data
+            w[#w + 1] = { how == "l" and wire(key) or key, class, item }
+        elseif kind == "rep" then
+            -- Still broken in that save, repaired for everybody else (repair.lua).
+            local how, target = (data or ""):match("^(l?)([%d%.]+)$")
+            if target then w[#w + 1] = { how == "l" and wire(key) or key, target, kind = "rep" } end
+        end
+    end)
+end
+IX.placeGone.pawn = function() return localPC().Pawn end
+
 -- again: the second try after this game let go of it (IX.dropNext). place:
--- class, place and item of unshared loose loot (msg[4..8]), or nil.
+-- class, place and item of unshared loose loot (msg[4..8]); class and item only
+-- ([1], [5]) of anything else with a bare id; or nil.
 local function handleGone(id, from, again, place)
     -- Loose loot without a save id over there: only its place names it.
     if id == "0" then
+        if IX.placeGone.isOld(place) then IX.placeGone.keep(place, from) return end
         local okP, gone = pcall(IX.goneByPlace, id, place)
         if not okP then log.error("gone error: %s", tostring(gone)) end
+        if not (okP and gone) then IX.placeGone.keep(place, from) end
         return
     end
     goneAt[id], goneFrom[id], IX.gonePlace[id] = now(), from, place
     -- Its removal is newer than anything still waiting for it.
     clearParked(id)
+    require("pending").clear("rep", id)
+    if M.localIdOf(id) then require("pending").clear("rep", M.localIdOf(id)) end
+    -- Not here just now, perhaps back in a moment: done then.
+    local waits = IX.reloadOf(id)
+    if waits then waits.theirs = { from = from, place = place } return end
     if IX.crossedGone(id, from) then return end
     local pc = findById(id)
     local owner = pc and pc:GetOwner()
+    if owner and owner:IsValid() then
+        local okO, other = pcall(IX.otherThing, id, owner, place)
+        if okO and other then
+            local okP, gone = pcall(IX.goneByPlace, id, place)
+            if not (okP and gone) then IX.placeGone.keep(place, from) end
+            log("gone message for %s: a %s there, a %s here; mine stays%s", id, place[1], other,
+                okP and gone and ", my piece at the place went" or "")
+            return
+        end
+    end
     -- By place first: such a piece is never found by its id here, and would
     -- only be parked.
     if not (owner and owner:IsValid()) and place then
@@ -3973,10 +4489,12 @@ local function handleGone(id, from, again, place)
         if IX.levelMade.isName(id) and not IX.localOf[id] then IX.levelGone[id] = from or false end
         -- Taken in a guest's own zone, an area not loaded here: kept to be
         -- removed once it is (pending.lua); else it is back after load.
-        if M.keepGone(id) then
+        if M.keepGone(id, place) then
             log.debug("gone message for %s: in this world, not loaded now; removed when it is", id)
+        elseif IX.placeGone.keep(place, from) then
+            log.debug("gone message for %s: kept by its place", id)
         elseif IX.fromFarZone(from) and not splitTag(id) then
-            require("pending").add("gone", id)
+            require("pending").add("gone", id, IX.kindText(nil, id, place))
         end
         return
     end
@@ -4028,7 +4546,7 @@ local function handleGone(id, from, again, place)
     -- destruction: taken away with K2_DestroyActor the save never knew, and
     -- after loading every broken sack hung there again (user 2026-12-10).
     if IX.destroyEgg(owner) then return end
-    require("persist").destroy(owner)
+    IX.destroyModule(owner)
 end
 IX.handleGone = handleGone
 
@@ -4039,6 +4557,10 @@ function IX.fromFarZone(from)
     local z = package.loaded.zone
     return z ~= nil and z.leaderOf ~= nil and z.leaderOf(from) == from and from ~= 1
 end
+
+-- repair.lua: is id a thing a guest leading a zone of its own can mean, for the
+-- host to keep? One made in this session is not, as with what such a guest takes.
+function M.farZone(id, from) return IX.fromFarZone(from) and not splitTag(id) end
 
 -- Something the level made here (levelmade.lua): this game's save id of it
 -- and the name it has in every game, its builder's. Sent and found by that
@@ -4068,13 +4590,22 @@ function M.levelMade(id) return id ~= nil and IX.levelNamed[tostring(id)] ~= nil
 -- how "l": id is this game's own save id (M.keepGone).
 require("pending").register("gone", function(id, how)
     local pc
+    local class, item, at = (how or ""):match("@([^@]*)@([^@]*)@?(.*)$")
+    how = (how or ""):match("^[^@]*")
     if how == "l" then pc = findLocal(id) else pc = findById(id) end
     local owner = pc and pc:GetOwner()
     if not (owner and owner:IsValid()) then return false end
+    local other = class and IX.otherKind(owner, class, item)
+    if other then
+        log("item %s taken while it was not loaded here: a %s there, a %s here; mine stays", id, class, other)
+        local x, y, z = at:match("^([^@]+)@([^@]+)@([^@]+)$")
+        if x then IX.placeGone.keep({ class, x, y, z, item }) end
+        return true
+    end
     removedByPeer[idOf(pc) or id] = true
     remote[id], watching[id], hiddenOnBack[id], awaiting[id] = nil, nil, nil, nil
     HO.list[owner:GetAddress()] = nil
-    log("item %s taken while it was not loaded here, removed now that it is (%s)", id, require("persist").destroy(owner))
+    log("item %s taken while it was not loaded here, removed now that it is (%s)", id, IX.destroyModule(owner))
     return true
 end)
 
@@ -4460,6 +4991,10 @@ local function queueForJoiner(slot)
     if #line > 0 then sendQueue[#sendQueue + 1] = { slot = slot, kind = "idmap", f = line } end
     -- The end of the map (one field; a line of names has pairs): see M.idsReady.
     sendQueue[#sendQueue + 1] = { slot = slot, kind = "idmap", f = { "end" } }
+    -- What waited here when the joiner's save was made (IX.noteWaited).
+    for _, f in ipairs(IX.waitedAt[slot] or {}) do
+        sendQueue[#sendQueue + 1] = { slot = slot, kind = f.kind or "gone", f = f }
+    end
     -- After the names, so the joiner can find them. The carrier's slot goes
     -- along: the line comes from the host, not from the carrier.
     local backs = 0
@@ -4551,7 +5086,7 @@ end
 
 -- peers.onLeave: what is kept per player goes; the slot may be the next player's.
 playerLeft = function(slot)
-    firstSeen[slot], saveAt[slot] = nil, nil
+    firstSeen[slot], saveAt[slot], IX.waitedAt[slot] = nil, nil, nil
     for i = #sendQueue, 1, -1 do
         if sendQueue[i].slot == slot then table.remove(sendQueue, i) end
     end
@@ -4586,11 +5121,13 @@ end
 function M.noteSave(slot)
     slot = tonumber(slot)
     if slot and now then saveAt[slot] = now() end
+    if slot then IX.noteWaited(slot) end
 end
 
 function M.handle(msg)
     if msg[1] == "gone" then
-        handleGone(msg[3], msg.from, nil, msg[7] and { msg[4], msg[5], msg[6], msg[7], msg[8] } or nil)
+        handleGone(msg[3], msg.from, nil, msg[7] and { msg[4], msg[5], msg[6], msg[7], msg[8] }
+            or msg[4] and { [1] = msg[4], [5] = msg[5] } or nil)
         return true
     end
     if msg[1] == "weld" then IX.lost[msg[3]] = nil handleWeld(msg) return true end
@@ -4857,6 +5394,7 @@ end
 -- the old, invalid component, and old pairings sent our ids as the peer's.
 function M.reset()
     IX.undressed = false
+    IX.CUT.held, IX.CUT.done, IX.RELOAD.list, IX.RELOAD.dead, IX.RELOAD.seen = {}, {}, {}, {}, {}
     held, heldId, releasedAt, weldSent, lastHeldSent, yieldId = nil, nil, nil, false, -100, nil
     heldPath = nil
     stack.reset()

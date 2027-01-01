@@ -38,7 +38,7 @@ function addModule(name, x, y, level, opts)
     local apath = "/Game/L.L:PersistentLevel." .. name .. "_UAID_" .. name
     local a = obj(apath, { loc = { X = x, Y = y, Z = 0 } })
     function a:K2_GetActorLocation() return { X = self.loc.X, Y = self.loc.Y, Z = self.loc.Z } end
-    a.RootComponent = { GetAttachParent = function() return opts.mobile and a.parent or nil end }
+    a.RootComponent = { IsValid = function() return true end, GetAttachParent = function() return opts.mobile and a.parent or nil end }
     function a:IsA() return false end
     function a:GetClass() return { GetFName = function() return { ToString = function() return opts.cls or "BP_Tank_C" end } end } end
     local m = obj(apath .. ".VoyageModule", { level = level or 0, owner = a })
@@ -608,3 +608,81 @@ def test_a_single_use_part_is_never_emptied_by_another_players_level(game):
     assert game.eval('single.level') == 200
     game.run('folder = "Storage" ' + level % (370.5, 0))
     assert game.eval('single.level') == 0
+
+
+# --- a fabricator's own standby (upstream bench 2026-12-24) ----------------------
+
+FAB = '''
+guests[2] = { X = 0, Y = 0 }
+fab, fabA = addModule("Fab", 500, 0, 0, { cls = "BP_Module_Fabricator_C" })
+function fabA:GetComponentByClass() return fab end
+sets = {}
+function fab:SetDesiredModuleState(s) sets[#sets + 1] = s self.state = s end
+fab.state = 2
+census()
+for i = 1, 5 do power.NP.REG.lazyLeft = 20 power.listModuleStates() end
+function look() clock = clock + 1.1 for i = 1, 5 do power.pollModuleStates() end end
+look()
+key = power.MS.list[1].key
+function from(slot, st) power.handle({ "mstate", tostring(slot), key, tostring(st), from = slot }) end
+'''
+
+
+def test_a_fabricators_own_standby_is_not_told_but_its_button_is(game):
+    # Between two pieces it goes on -> standby -> on by itself; each was sent and
+    # set on the other games' copies in the middle of theirs.
+    g = _setup(game)
+    game.run(FAB + 'fab.state = 1 look() fab.state = 2 look() fab.state = 1 look()')
+    assert _sent(g, "mstate") == []
+    game.run('fab.state = 0 look()')
+    assert [ln.rsplit("|", 1)[1] for _, ln in _sent(g, "mstate")] == ["0"]
+    game.run('fab.state = 2 look()')
+    assert [ln.rsplit("|", 1)[1] for _, ln in _sent(g, "mstate")] == ["0", "2"]
+
+
+def test_a_received_standby_does_not_stop_a_printing_fabricator(game):
+    g = _setup(game)
+    game.run(FAB + 'from(2, 1) look()')
+    assert game.eval('#sets') == 0 and game.eval('fab.state') == 2
+    assert _sent(g, "mstate") == []                               # nor is it answered
+    game.run('from(3, 0) look()')
+    assert game.eval('fab.state') == 0
+    game.run('from(4, 1) look()')                                  # on again by a player there
+    assert game.eval('fab.state') == 1
+    assert _sent(g, "mstate") == []
+
+
+def test_the_join_snapshot_leaves_a_printing_fabricator_alone(game):
+    _setup(game)
+    game.run(FAB + 'power.handle({ "mstates", "1", key .. "=1", from = 1 })')
+    assert game.eval('#sets') == 0
+    game.run('power.handle({ "mstates", "1", key .. "=0", from = 1 })')
+    assert game.eval('fab.state') == 0
+
+
+def test_a_wish_for_a_fabricators_standby_is_done_when_it_is_on(game):
+    _setup(game)
+    game.run(FAB + 'function wish(st) return power.NP.WISH_CHECK.mstate({ key = key, msgs = { { "mstate", "1", key, st } } }) end')
+    assert game.eval('wish("1")') is True and game.eval('wish("0")') is False
+
+
+def test_other_machines_tell_their_standby(game):
+    g = _setup(game)
+    game.run(FAB.replace("Fabricator", "Smelter") + 'fab.state = 1 look() from(2, 2)')
+    assert len(_sent(g, "mstate")) == 1 and game.eval('fab.state') == 2
+
+
+def test_an_owner_without_a_root_is_not_asked_for_its_parent(game):
+    # The call on a null root is an error line in the log bug reports are read from.
+    _setup(game)
+    game.run('''
+        asked = 0
+        local _, a = addModule("Pump", 500, 0, 0, { cls = "BP_Pump_C" })
+        a.RootComponent = { IsValid = function() return false end, GetAttachParent = function() asked = asked + 1 error("nullptr") end }
+        local _, b = addModule("Lamp", 600, 0, 0, { cls = "BP_Lamp_C", mobile = true })
+        b.parent = { IsValid = function() return true end }
+        census()
+    ''')
+    assert game.eval('asked') == 0
+    assert game.eval('#power.NP.REG.list') == 2
+    assert not game.eval('power.NP.REG.list[1].mobile') and game.eval('power.NP.REG.list[2].mobile') is True

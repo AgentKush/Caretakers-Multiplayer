@@ -74,7 +74,7 @@ def release_version(mod_dir):
     (return "x.y.z") carries the version in every release."""
     try:
         text = pathlib.Path(mod_dir, "Scripts", "release.lua").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):
         return None
     m = re.search(r'"([\d.]+)"', text)
     return {"version": m.group(1)} if m else None
@@ -103,6 +103,13 @@ class Updater:
             ini = release_version(mod_dir)
         self.enabled = bool(ini) and ini.get("enabled", "1") != "0"
         self.version = parse_version(ini.get("version", "")) if ini else None
+        # Updated by the Linux launcher over a manual zip, update.ini kept the old
+        # version and the update was offered at every start; release.lua comes with
+        # the files themselves (upstream 0.2.68).
+        shipped = release_version(mod_dir) if mod_dir else None
+        shipped = parse_version(shipped["version"]) if shipped else None
+        if shipped:
+            self.version = shipped
         self.fetch = fetch or self._fetch
         self.events = []
         self.lock = threading.Lock()

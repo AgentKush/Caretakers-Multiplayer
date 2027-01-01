@@ -6,11 +6,10 @@ Network protocol 0.5.10-mp8: all players need this build.
 
 ### New
 
-- Text chat: Enter opens a line at the lower left, Enter sends it to everyone, Esc closes it unsent. Messages stand above it for 12 s and fade, also over an open window (where nothing can be written) but not over the Esc menu, where they wait until it is closed, the name in the player's colour; with the line open the last eight are shown again. The game takes no input while you type. What is written is not logged, so it is not in a bug report.
-- The chat stands on a dark panel, and every message wraps inside it. While the line is open the panel keeps one size, on both tabs and with any number of messages. New on the Settings page, for your own game only: text size (80 to 150%), how dark the panel is, how long messages stay, and plain white names instead of coloured ones.
-- World chat: a second tab on the chat line for everyone who plays with this mod and has joined, in whatever game, also while playing alone. Off until you join, on that tab or on the Settings page. It is public: everyone in it reads what you write and sees your Steam name and profile. Messages are marked `[World]` and never push the crew's away; a click on a name mutes that player, a second click on the note undoes it. It runs over a Steam lobby and needs Steam. Not tried with many players yet.
-- The mouse pointer shows while the chat line is open; click a tab or press Tab to change between Crew and World.
-- Players are called by their Steam name. It is asked for while playing, so a name changed on Steam comes along; before, the first name the mod had saved stayed for good. Copies of worlds named after a former name are still known as the player's own.
+- Text chat: Enter opens a line at the lower left, Enter sends it to everyone, Esc closes it. The Settings page has the text size, the background, how long messages stay and plain names.
+- World chat, off until you join it: a second tab (Tab key) for everyone who plays with this mod, also while playing alone. It is public and not moderated, others see your Steam name and profile; a click on a name mutes that player.
+- Players are called by their current Steam name; before, the first name the mod had saved stayed for good.
+- Host setting *Player collision*, on as before: off, players walk through each other instead of pushing each other aside.
 
 ### Fixed
 
@@ -21,6 +20,14 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A guest could not take a creature's wreck apart: its copy was only shown dead. The copy now dies for real, and a wreck a guest takes apart is removed for everyone (reports 20261220-221709, -222348).
 - The first flame of another player's flamethrower never showed while its effect was still loading (report 20261220-223921). Still open: the burning projectiles of other players are not shown.
 - A creature's wreck vanished for everyone a few seconds after the kill: a guest's game removed its own hidden one of that creature and told the others, who removed the wreck. A creature's end is now told only by the game that runs it (report 20261221-221004).
+
+#### Saves and worlds
+
+- Quitting or loading another world lost what was played since the last save: the host's world is now saved first. A slot with a newer autosave asks which of the two to load.
+- A new world in a used slot could get things of the world before it (the host's backup copy, removals still waiting, autosaves). Each is now kept by the world itself, not by the slot.
+- A full disk could leave an empty file where the only copy of a player's things was: files are now written whole, or the old one stays.
+- A guest who had hosted their copy of a world got it overwritten when joining the first host again: the host's world now goes into a second copy.
+- Once another player hosted a copy of the world, a third player did not find their things and skills: the copy now says which world it came from.
 
 #### Boat and vehicles
 
@@ -33,6 +40,9 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A wind turbine a guest had built on the boat fell off at the host when a shot hit it, and hung upside down through the deck: the host's copy was marked as a loose piece, which the game lets go at any hit (report 20261222-003820).
 - The gyrocopter's engine went out as a guest took off: the host no longer lowers a vehicle's levels while a player drives it (report 20261220-214115).
 
+- A large crate that fell through the hull of a sailing boat was lost under the sea: it is put back where it last lay.
+- The boat's place was sent as the middle of the map for a moment when its owner came back from far away. Such a jump is now held back.
+
 #### Players
 
 - Scrap a player collected in a heap, and a crate's contents the recycler took in, stayed for the others: more than 25 pieces gone in one tick were taken for the world unloading and not told. What the game says it collected or destroyed for good is now always told (reports 20261221-002611, 20261221-005049).
@@ -41,6 +51,15 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A grenade another player threw was not seen or heard: the game makes it only for the one who throws it. The others now see it fly, blink and explode or burn, at the place where it did for its thrower; it deals its damage in the thrower's game alone (report 20261221-231817).
 - A dead robot another player had carried could be seen but not taken apart or picked up: only its picture was moved, its body stayed where he had lifted it. The body now comes along (report 20261221-233927).
 - While diving, the game's death sound came every 80 seconds though nobody died: under water the game takes a character's health, and each diving player's puppet died in the other games and was made anew. A puppet's health is now filled up every second (report 20261221-215325).
+
+#### Items
+
+- Loose items taken, and machines repaired, where the area was not loaded for the others, were there again or still broken later: the change is now kept and done once the area is loaded, also for players who join later.
+- A removal could take another kind of thing that had the same number in this game: what it is now goes along and is checked.
+- Crates and furniture of the boat were removed for the others when the boat loaded again for one player.
+- Loot of an area that loaded around a player was taken for dropped by them and appeared twice for the others.
+- With three players taking the same item at once, two could keep it.
+- A charged battery or fuelled backpack came out of a shared box empty (not seen in the game yet).
 
 #### Missions
 
@@ -51,6 +70,15 @@ Network protocol 0.5.10-mp8: all players need this build.
 - Soil a guest threw into a plant bed stayed in his game: the others read "soil volume 0 %". The game's call that fills the bed is now heard through the DLL and the new level goes to the host at once (report 20261221-204105).
 - The direction of a mounted cable (balance, in, out) a player set with F stayed in his own game. It is now shared, and a player who joins gets it (report 20261221-235503).
 - A tree's fruit was missing for the others, fell off the branch in their games, or went into another player's backpack when lifted: every game grew its own fruit and shared it as a loose item. A tree now bears in one game only, and its fruit hangs on the others' trees at the size it has grown to (reports 20261221-212837, -213026).
+
+- A fabricator in another player's game could stop in the middle of a job: its short pauses between two pieces are no longer shared, only on and off.
+- Cable sockets hanging on a module that another player removed stayed behind in the world: they now go over to what the module hung on.
+
+#### Start, install and mods
+
+- Two helpers could run for one game, and installing the mod again from UE4SS while the game ran could crash it. There is now one helper at a time, and the DLL stays loaded until the game ends.
+- The installer waits until the game is closed, a dump written after a normal exit no longer asks for a crash report, and an installed update is not offered again.
+- A mod with game files of its own is no longer sent in half: the player is told to install it. The list of differing mods leaves out UE4SS's own and those switched off.
 
 ### Logs and reports
 

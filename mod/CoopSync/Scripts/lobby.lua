@@ -61,7 +61,8 @@ local store = require("store")
 -- 0.5.10-mp8: npcscrap, a wreck a follower took apart (npc.lua); a "t" drop, a
 -- fruit hanging on a tree (fields 21 and 22: its size and its tree), and hung,
 -- its size as it grows (ocean.lua); thrown and boom, a grenade (thrown.lua);
--- chat, what a player writes (chat.lua).
+-- chat, what a player writes (chat.lua); hset ends with solid, whether the
+-- players block each other (hostset.lua).
 -- Raise it once per release that changes the wire, in the smallest step (user
 -- 2026-12-06: after 0.5.2-mp8 came 0.5.3-mp8, never a jump like 0.6),
 -- not again for further changes before that release: a kind added, removed
@@ -144,6 +145,14 @@ local home                       -- the world the autosaves belong to (the slot 
 local firstSave = false          -- a new world: its first save fills its own slot
 local saveWatch                  -- the save asked for last, until the game has written it
 local inWorldSince, lastSave = nil, 0
+-- LV.id is the played world's id (M.worldId), kept while it is played: its autosave may be
+-- pruned and its slot given to another world meanwhile.
+-- The save before the host leaves its world (upstream 0.2.92): job is the one under way,
+-- { at, before, asked, fn, failed }, written the last save known to be on disk, { at, name }.
+-- WAIT is longer than checkSave needs for its two tries; a save younger than GAP s is not
+-- made again each time the game's exit question opens (every autosave pushes an old one
+-- out), but a world left for another one is always saved.
+local LV = { GAP = 30, WAIT = 20, job = nil, written = nil }
 local hostSaved = false          -- guest: the host saved (hsaved), save too
 -- Host: guests waiting for the world, by slot, the one save being made for
 -- them, and the transfers under way. Several guests that say hello together
@@ -183,6 +192,15 @@ M.onSaveCut = nil
 -- saves: either player can host it later and each keeps their own things (user
 -- 2026-12-05, a player wanted to swap host). In the guest's copy the guest is the player.
 local hostCopy
+-- A copy this player has hosted since is a world of its own: it is left as it is, and the
+-- host's goes into "<host name>-<world> (2)" (both played on, upstream 0.2.93). Section
+-- copies in state.json: name -> the id of the host's world this game wrote there as a
+-- guest. No entry, but a file: not ours to write over.
+--   CP.ask = { at = os.time() } until coopnet has listed the worlds there are
+--   CP.lists: lists asked for and not all here yet; CP.rows and CP.sp: the one coming in,
+--   M.worlds and M.spSlots once it is whole (two asked for close together were added up)
+--   CP.first: this session has not written the copy yet
+local CP = { WAIT = 10, lists = 0, listAt = 0, rows = {}, sp = {} }
 local function namePart(n) return ((n or ""):gsub("[%c\\/:*?\"<>|%.%s]", "_")) end
 local function copyPrefix(n) local p = namePart(n) return (p ~= "" and p or "Host") .. "-" end
 local joining, lastHello, joinPeer = false, 0, nil
@@ -203,6 +221,9 @@ local hostWorld              -- the host's world name, sent before the world fil
 -- The host's world by what it is, not by its slot (worldIds below): the guest's
 -- own things are kept under it. nil from a host that sends none.
 local hostWorldId
+-- Where the host's world was copied from, by the name-file keys its guests had there
+-- (originKeys), "" or nil when it is no copy or an older version made it.
+local hostOrigin
 -- The host's worlds counted: up by one each time the host leaves the map. It
 -- rides on the worldname sent with the world file (hostSend), and a guest
 -- takes it over with the file (nextGen until then). prog.lua binds every
@@ -254,6 +275,9 @@ local TRAVEL_RETRY_AFTER, TRAVEL_RETRIES = 45, 2
 -- session ended 15 s after "New world"); for a while after creating one,
 -- leaving the map counts as part of the load.
 local CREATE_SECONDS = 90
+-- Over once the new world has run this long: left standing, a world the host loaded soon
+-- after making one never told the guests to follow, and they stayed behind (upstream 0.2.89).
+local CREATED_AFTER = 30
 local creatingUntil = 0
 -- A world on its way in from the title (the session must not end meanwhile).
 local function travelingNow()
@@ -278,7 +302,7 @@ M.status, M.me, M.code, M.modWarning = "", nil, nil, nil
 -- One-off messages ("Deleted x", "Invite copied") fade after a few seconds;
 -- progress messages stay until something replaces them.
 local STATUS_SECONDS = 6
-local STICKY = { kicked = true, full = true, wire_differs = true, disk_full = true, join_timeout = true, joining = true, reconnecting = true, waiting = true, receiving = true, loading = true, loading_host = true, creating = true }
+local STICKY = { kicked = true, full = true, wire_differs = true, disk_full = true, join_timeout = true, joining = true, reconnecting = true, waiting = true, receiving = true, loading = true, loading_host = true, creating = true, restart_to_switch = true }
 local statusAt, statusSticky = 0, false
 
 local function status(key, ...)
@@ -339,12 +363,74 @@ function M.autosaves()
     return out
 end
 
+-- The newest autosave of a world, when it is newer than the world's own save by more
+-- than NEWER_BY seconds: played on after the last Save, which loading the slot lost
+-- without a word (upstream 0.2.92, report 20261224-123811).
+M.NEWER_BY = 60
+function M.newerAutosave(name)
+    if not name or M.isAuto(name) then return nil end
+    local own
+    for _, w in ipairs(M.worlds) do if w.name == name then own = w end end
+    if not (own and own.time) then return nil end
+    local since = tonumber(store.getIn("slotSince", name)) or 0
+    for _, w in ipairs(M.autosaves()) do
+        if originOf(w.name):lower() == name:lower() then
+            local t = w.time or 0
+            if not (t - own.time >= M.NEWER_BY and t > since) then return nil, own end
+            -- An earlier world of this slot, played on from its autosave: not this one's.
+            if M.idOf(w.name) == M.idOf(name) then return w, own end
+        end
+    end
+end
+-- The host's worlds by what they are, not by their slot: the guests keep
+-- their own things (inventory, skills, place) under this id. A world saved
+-- into another slot keeps its id there, so the guests in it keep theirs, and
+-- the world that slot held before keeps its own under its old id. Under the
+-- slot name, saving a test world into the real slot made the guests write
+-- the test world's things over their real ones (user 2026-12-17).
+-- Section worldIds in state.json: slot name -> id. A slot without an entry
+-- is its own id (the slot name), as every world was before, so the files
+-- the guests already have keep their names. An autosave has an entry of its
+-- own: it outlives its slot's world, and taken by the slot it gave the guests
+-- the next world's things.
+local function worldIdOf(name)
+    local o = originOf(name)
+    if not o then return nil end
+    for _, n in ipairs({ name, o }) do
+        local id = store.getIn("worldIds", n)
+        if type(id) == "string" and id ~= "" then return id end
+    end
+    return o
+end
+function M.worldId() return home and LV.id end
+-- The played world's slot when no other world came into it since this version keeps track
+-- (slotSince): what an older version filed under the slot's name is this world's.
+function M.sameSlot() return home and not store.getIn("slotSince", home) and home or nil end
+M.idOf = worldIdOf
+
+-- Another world comes into this slot, or it is emptied: its autosaves keep the id they have
+-- now. Not those from before the last such change (slotSince): whose they are is not known.
+function LV.keepIds(slot)
+    local since, id = tonumber(store.getIn("slotSince", slot)) or 0, worldIdOf(slot)
+    for _, w in ipairs(M.worlds) do
+        if M.isAuto(w.name) and originOf(w.name):lower() == slot:lower() and (w.time or 0) > since
+            and not store.getIn("worldIds", w.name) then
+            store.setIn("worldIds", w.name, id)
+        end
+    end
+end
+
+-- Another world comes into this slot with its file's old time: the autosaves there are
+-- of the world that was in it before (a deleted one's outlive it).
+local function newInSlot(name, from)
+    LV.keepIds(name)
+    store.setIn("slotSince", name, os.time())
+    require("pending").newWorld(name, from)
+end
+
 -- The bench's own world keeps saving into itself.
 local function nextSaveName()
-    if firstSave or world == "testbank" then
-        firstSave = false
-        return world
-    end
+    if firstSave or world == "testbank" then return world end
     return "Auto-" .. home .. "-" .. os.date("%Y%m%d-%H%M%S")
 end
 
@@ -354,29 +440,121 @@ end
 -- next world's name goes to each guest before its file (hostSend).
 local function setWorld(name)
     world, home = name, originOf(name)
+    LV.id = worldIdOf(name)
 end
 
--- The host's worlds by what they are, not by their slot: the guests keep
--- their own things (inventory, skills, place) under this id. A world saved
--- into another slot keeps its id there, so the guests in it keep theirs, and
--- the world that slot held before keeps its own under its old id. Under the
--- slot name, saving a test world into the real slot made the guests write
--- the test world's things over their real ones (user 2026-12-17).
--- Section worldIds in state.json: slot name -> id. A slot without an entry
--- is its own id (the slot name), as every world was before, so the files
--- the guests already have keep their names.
-local function worldIdOf(name)
-    local o = originOf(name)
-    if not o then return nil end
-    local id = store.getIn("worldIds", o)
-    return type(id) == "string" and id ~= "" and id or o
+-- A guest's copy is hosted later under an id of its own, and a third player's things are in
+-- the file of the world it came from: under that world's id, which the copy's name does not
+-- tell. Section copiedFrom in state.json: the copy's id -> the keys (M.guestNameKey) of the
+-- world it is a copy of, and of the one that was copied from, "/" between them.
+local ORIGINS = 4
+local function originKeys(s)
+    local out = {}
+    for k in (s or ""):gmatch("[^/]+") do
+        -- From another game, and part of a file's name here.
+        if #out < ORIGINS and #k <= 200 and k:sub(1, 5) == "name_" then out[#out + 1] = namePart(k) end
+    end
+    return out
 end
-function M.worldId() return worldIdOf(home) end
+-- The world in slot `name` is written over or deleted: its entry goes, unless the same
+-- world is in another slot as well.
+local function dropOrigin(name)
+    local id = store.getIn("worldIds", name)
+    if not id or not store.getIn("copiedFrom", id) then return end
+    for slot, other in pairs(store.get("worldIds")) do
+        if other == id and slot ~= name then return end
+    end
+    store.setIn("copiedFrom", id, nil)
+end
+-- An autosave is gone.
+function LV.forget(name)
+    dropOrigin(name)
+    if store.getIn("worldIds", name) then store.setIn("worldIds", name, nil) end
+end
+-- The last fields of "worldname": the id, and the keys when it is a copy.
+local function idAndOrigin()
+    local id = M.worldId() or ""
+    local from = store.getIn("copiedFrom", id)
+    if from then return id, from end
+    return id
+end
 
 -- A new world's id: never a slot name, so no guest file of an earlier world
 -- in the same slot is taken for it.
 local function freshWorldId()
     return "w" .. os.date("%Y%m%d%H%M%S") .. tostring(math.random(100, 999))
+end
+
+-- Names Windows may take for one file: lower() knows a-z only, so other letters all count
+-- as the same (at worst a number too many).
+function CP.fold(name) return (name:lower():gsub("[\128-\255]+", "?")) end
+-- The name for the guest's copy, by M.worlds as just listed.
+function CP.pick(base, id)
+    local there, last, most = {}, 1, 1
+    for _, w in ipairs(M.worlds) do
+        local f = CP.fold(w.name)
+        there[f] = true
+        local n = f:sub(1, #CP.fold(base)) == CP.fold(base) and tonumber(f:sub(#CP.fold(base) + 1):match("^ %((%d%d?%d?)%)$"))
+        most = math.max(most, n or 1)
+    end
+    local function name(n) return n == 1 and base or base .. " (" .. n .. ")" end
+    -- One written before may lie behind a gap (a copy deleted by hand).
+    for n = 1, most do
+        if there[CP.fold(name(n))] then
+            last = n
+            if store.getIn("copies", name(n)) == id then return name(n) end
+        end
+    end
+    for n = 1, last + 1 do
+        if not there[CP.fold(name(n))] then return name(n) end
+    end
+end
+-- Guest: the host has saved the world `base` is the copy of.
+function CP.heard(base)
+    -- Never nil: a file without an entry would pass for this world's copy.
+    local id = hostWorldId or hostWorld or base
+    if CP.base == base and CP.id == id and hostCopy then return end
+    CP.base, CP.id, hostCopy = base, id, nil
+    CP.ask = { at = os.time() }
+    M.refresh()
+end
+function CP.listed()
+    CP.lists = math.max(0, CP.lists - 1)
+    if not CP.ask or CP.lists > 0 or role ~= "guest" then return end
+    CP.ask, CP.first, hostCopy = nil, true, CP.pick(CP.base, CP.id)
+    log("the host's world is kept here as %s", hostCopy)
+end
+-- The guest's save of it is asked for.
+function CP.saved()
+    store.setIn("copies", hostCopy, CP.id)
+    if not CP.first then return end
+    CP.first = false
+    -- What was kept under the name is of the world that was there: hosted without a save, or
+    -- deleted. And a name renamed away took its id along (M.renameWorld).
+    newInSlot(hostCopy)
+    dropOrigin(hostCopy)
+    local id, from = freshWorldId(), originKeys((M.guestNameKey() or "") .. "/" .. (hostOrigin or ""))
+    store.setIn("worldIds", hostCopy, id)
+    if from[1] then store.setIn("copiedFrom", id, table.concat(from, "/")) end
+end
+function CP.forget() CP.ask, CP.base, CP.id, hostCopy = nil, nil, nil, nil end
+-- Written by this player as the host (an autosave of it too): theirs from now on.
+function CP.hosted(name)
+    if store.getIn("copies", originOf(name)) then store.setIn("copies", originOf(name), nil) end
+end
+
+-- UE4SS's own mods, and those that are off or not there, change nothing in the game: they
+-- were told as a difference all the same (upstream 0.2.61, 0.2.68). CoopSync's version is
+-- compared on its own.
+function CP.loads(name)
+    local own = " CoopSync ActorDumperMod BPML_GenericFunctions BPModLoaderMod CheatManagerEnablerMod "
+        .. "ConsoleCommandsMod ConsoleEnablerMod Keybinds LineTraceMod SplitScreenMod jsbLuaProfilerMod shared "
+    if own:find(" " .. name .. " ", 1, true) then return false end
+    for _, p in ipairs({ "/Scripts/main.lua", "/dlls/main.dll" }) do
+        local f = io.open("ue4ss/Mods/" .. name .. p, "r")
+        if f then f:close() return true end
+    end
+    return false
 end
 
 local function readModList()
@@ -385,7 +563,7 @@ local function readModList()
     local mods = {}
     for line in f:lines() do
         local name, on = line:match("^%s*([^;:%s][^:]-)%s*:%s*(%d)")
-        if name then mods[#mods + 1] = name .. ":" .. on end
+        if name and on == "1" and CP.loads(name) then mods[#mods + 1] = name .. ":" .. on end
     end
     f:close()
     table.sort(mods)
@@ -636,7 +814,13 @@ end
 
 function M.deleteWorld(name)
     -- A slot emptied: a world made in it later gets an id of its own.
-    if name and not M.isAuto(name) then store.setIn("worldIds", name, nil) end
+    if name and not M.isAuto(name) then
+        LV.keepIds(name)
+        dropOrigin(name)
+        store.setIn("worldIds", name, nil)
+        store.setIn("copies", name, nil)
+    end
+    if name then require("pending").drop(name) end
     net.send("save", "delete", name)
 end
 
@@ -651,6 +835,8 @@ function M.ownOrigin()
         if hostWorld:sub(1, #p) == p and #hostWorld > #p then return hostWorld:sub(#p + 1) end
     end
 end
+-- A copy's name without the number CP.pick gave it, nil when it has none.
+function M.unnumbered(name) return name and name:match("^(.+) %(%d+%)$") end
 -- A guest in a copy another guest made ("<first host>-<world>", audit #22):
 -- its things are in the name file written as the first host's guest in that
 -- world. The name says neither where the host's name ends nor whether it is a
@@ -658,13 +844,20 @@ end
 -- ownOrigin's. nil when there is none.
 function M.copyNameKeys()
     if role ~= "guest" or not hostWorld then return nil end
+    -- Told by the host: exact, so the name is not guessed from. A file by the slot's name
+    -- may be of an earlier world there.
+    local told = originKeys(hostOrigin)
+    if told[1] then return told end
     local keys, own = {}, {}
     for _, p in ipairs(ownPrefixes()) do own[p] = true end
     local i = hostWorld:find("-", 2, true)
     while i and i < #hostWorld do
         local prefix = hostWorld:sub(1, i)
         if not own[prefix] then
-            keys[#keys + 1] = "name_" .. namePart(hostWorld:sub(1, i - 1)) .. "_" .. hostWorld:sub(i + 1):gsub("[^%w_-]", "_")
+            local rest = hostWorld:sub(i + 1)
+            for _, w in ipairs({ rest, M.unnumbered(rest) }) do
+                keys[#keys + 1] = "name_" .. namePart(hostWorld:sub(1, i - 1)) .. "_" .. w:gsub("[^%w_-]", "_")
+            end
         end
         i = hostWorld:find("-", i + 1, true)
     end
@@ -687,12 +880,16 @@ end
 local COOPNET = [[ue4ss\Mods\CoopSync\coopnet\coopnet.exe]]
 local STEAM_DLL = [[..\..\..\Engine\Binaries\ThirdParty\Steamworks\Steamv164\Win64\steam_api64.dll]]
 
+-- coopnet empties the file before it writes the time anew: read just then, the last time
+-- seen counts, or a second coopnet was started beside a live one (upstream 0.2.93). None
+-- seen yet: the file as if just written, startCoopnet looks again.
+local lastBeat
 local function coopnetAlive()
     local f = io.open(ioDir .. "coopnet.alive", "r")
-    if not f then return false end
-    local t = tonumber(f:read("*l") or "")
+    if not f then lastBeat = nil return false end
+    lastBeat = tonumber(f:read("*l") or "") or lastBeat or os.time()
     f:close()
-    return t ~= nil and os.time() - t < 10
+    return os.time() - lastBeat < 10
 end
 
 -- A normal start (no test bench) runs coopnet.exe next to the mod; it quits
@@ -756,7 +953,9 @@ function M.fromCommandLine(cmdRole, cmdSlot, cmdJoin, cmdHost)
 end
 
 function M.refresh()
-    M.worlds, M.spSlots = {}, {}
+    -- An answer that never came (coopnet started over) is not waited for for ever.
+    if os.time() - CP.listAt >= CP.WAIT then CP.lists, CP.rows, CP.sp = 0, {}, {} end
+    CP.lists, CP.listAt = CP.lists + 1, os.time()
     net.send("save", "list")
     net.send("save", "splist")
 end
@@ -787,6 +986,7 @@ function M.host(name, mode)
     startHosting(name, mode)
     status("loading", name)
     pendingLoad = "Coop/" .. name
+    return true
 end
 
 -- A world name becomes a file name in SaveGames\Coop and travels in the
@@ -813,6 +1013,13 @@ function M.renameWorld(old, new)
     if not new then return false end
     if new == old then return true end
     if worldExists(new) then status("name_taken", new) return false end
+    newInSlot(new, old)
+    -- The same world still: the guests keep their things, and their copy of a world that
+    -- once had this name is not taken for one of this.
+    store.setIn("worldIds", new, worldIdOf(old))
+    if M.isAuto(old) then store.setIn("worldIds", old, nil) end
+    store.setIn("copies", old, nil)
+    store.setIn("copies", new, nil)
     net.send("save", "rename", old, new)
     return true
 end
@@ -840,7 +1047,13 @@ function M.newWorld(name, mode)
     -- periodic saves off: the world needs its file).
     lastSave = -1e9
     firstSave = true
-    if res then store.setIn("worldIds", name, freshWorldId()) end
+    require("pending").newWorld(name)
+    if res then
+        LV.keepIds(name)
+        store.setIn("slotSince", name, os.time())
+        LV.id = freshWorldId()
+        store.setIn("worldIds", name, LV.id)
+    end
     return true
 end
 
@@ -862,8 +1075,12 @@ local function requestSave(sub, name, why)
     local ok, res = pcall(function() return sub:RequestSaveGame(slot) end)
     log("saving %s%s: %s", slot, why, tostring(res))
     if ok and res then
+        -- Only now: refused, a new world would never get its own file.
+        firstSave = false
+        CP.hosted(name)
+        if M.isAuto(name) then store.setIn("worldIds", name, LV.id) end
         saveWatch = { slot = slot, name = name, at = os.clock(), tries = 1, menu = why == " (menu)", quiet = why == " (quiet)",
-            since = okT and since or 1e9 }
+            since = okT and since or 1e9, waiting = require("pending").snapshot() }
     end
     return ok and res
 end
@@ -891,15 +1108,90 @@ function M.saveNow(name)
     -- The world keeps its id in the slot it now goes to: the guests in it
     -- keep their things, and what they had in the world that slot held
     -- stays theirs under that world's id.
-    if was and originOf(name) ~= was then store.setIn("worldIds", originOf(name), worldIdOf(was)) end
+    -- An old autosave saved back into its own slot too: another world may be there by now.
+    local id, slot = LV.id, originOf(name)
+    if worldIdOf(slot) ~= id then
+        LV.keepIds(slot)
+        store.setIn("slotSince", slot, os.time())
+        store.setIn("worldIds", slot, id)
+    end
+    require("pending").carry(name)
     setWorld(name)
+    LV.id = id
     -- The new slot name goes to the guests (their copies of a world are named
     -- after it); the id is the same, so their files stay the same.
-    if was and home ~= was then pcall(net.send, "worldname", home, "", M.worldId() or "") end
+    if was and home ~= was then pcall(net.send, "worldname", home, "", idAndOrigin()) end
     -- The guest's copy follows the host's own saves too.
     hostSaved = false
     net.send("hsaved", M.playerName or "", home or "")
     return true
+end
+
+-- Host: an autosave before the world is left. True while there is one to wait for
+-- (M.leaveResult "saving", then "saved" or "failed"). None with the player's autosaves off
+-- (a new world still gets its file), nor in the first minute, as for the periodic saves.
+function M.leaveSave(gap)
+    if LV.job then return true end
+    M.leaveResult = nil
+    if role ~= "host" or not world or pendingLoad or pendingNew or levelName() ~= MAP then return false end
+    if not inWorldSince then return false end
+    -- One already on its way is waited for: it holds the world as it is now.
+    local under = saveWatch ~= nil or queuedSave ~= nil
+    if not under then
+        if os.time() - inWorldSince <= 60 then return false end
+        if LV.written and os.time() - LV.written.at < (gap or LV.GAP) then
+            M.leaveResult = "saved"
+            return false
+        end
+        if not hostEvery() and not firstSave then return false end
+    end
+    LV.job = { at = os.clock(), before = LV.written, asked = under }
+    M.leaveResult = "saving"
+    return true
+end
+
+-- fn leaves the world, and runs once the save is written. Not written: failed() asks the
+-- player, and the world stays as it is until they answer.
+function M.saveThen(fn, failed)
+    if LV.job and LV.job.fn then return end
+    if not M.leaveSave(0) then return fn() end
+    LV.job.fn, LV.job.failed = fn, failed
+end
+
+-- On the way to another world, while this one is written.
+function M.leaving() return LV.job ~= nil and LV.job.fn ~= nil end
+
+-- What the exit question says about it.
+function M.leaveText()
+    if M.leaveResult ~= "saved" then return M.leaveResult and T("leave_" .. M.leaveResult) end
+    local name = LV.written and LV.written.name
+    return M.isAuto(name) and T("leave_saved") or T("saved", M.displayName(name))
+end
+
+function LV.done(result)
+    local job = LV.job
+    LV.job, M.leaveResult = nil, result
+    log("save before leaving: %s", result)
+    if not job.fn then return end
+    if result == "saved" then job.fn() elseif job.failed then job.failed() end
+end
+
+function LV.tick(sub)
+    local job = LV.job
+    if not job then return end
+    -- A second after the save before: checkSave tells a new one by its age going down.
+    local okT, since = pcall(function() return sub:GetTimeSinceLastSave() end)
+    if not job.asked and not mustWait() and not stillSaving(sub) and not (okT and since < 1) then
+        job.asked, lastSave = true, os.time()
+        if requestSave(sub, nextSaveName(), " before leaving") then
+            net.send("hsaved", M.playerName or "", home or "")
+        end
+    end
+    if job.asked and not saveWatch and not queuedSave then
+        LV.done(LV.written ~= job.before and "saved" or "failed")
+    elseif os.clock() - job.at > LV.WAIT then
+        LV.done("failed")
+    end
 end
 
 -- Done when the game has no save pending and has saved since the request;
@@ -912,6 +1204,8 @@ local function checkSave(sub)
     local waited = os.clock() - w.at
     if okP and not pending and okT and since < waited + 0.5 and since < w.since then
         saveWatch = nil
+        LV.written = { at = os.time(), name = w.name }
+        require("pending").savedAs(w.name, w.waiting)
         log("saved %s after %.1f s", w.slot, waited - since)
         if w.menu then M.saveResult = "saved" end
         -- The silent autosave's small "Saved", unless the host turned it off.
@@ -921,7 +1215,9 @@ local function checkSave(sub)
                 if hs.get("savenote") ~= false then require("notice").saved() end
             end)
         end
-        if M.isAuto(w.name) then net.send("save", "prune", AUTOSAVES()) end
+        -- Not on the way to another world: the one picked may be the oldest autosave, and
+        -- would be gone before it is loaded. The next autosave clears up.
+        if M.isAuto(w.name) and not (LV.job and LV.job.fn) then net.send("save", "prune", AUTOSAVES()) end
         M.refresh()
         return
     end
@@ -930,6 +1226,7 @@ local function checkSave(sub)
         local ok, res = pcall(function() return sub:RequestSaveGame(w.slot) end)
         log("save of %s did not arrive (waiting %s), asking again: %s", w.slot, tostring(pending), tostring(res))
         w.at, w.tries, w.since = os.clock(), w.tries + 1, okT and since or w.since
+        w.waiting = require("pending").snapshot()
         return
     end
     saveWatch = nil
@@ -947,7 +1244,7 @@ function M.import(index, target)
         if worldExists(target) then status("name_taken", target) return false end
     end
     status("importing", index)
-    if target then net.send("save", "import", index, target) else net.send("save", "import", index) end
+    if target then newInSlot(target) store.setIn("worldIds", target, freshWorldId()) net.send("save", "import", index, target) else net.send("save", "import", index) end
     return true
 end
 
@@ -976,6 +1273,8 @@ function M.loadWorld(name)
     -- world changes on the title screen (tick): until then the old world's
     -- player and saves must not be written under the new name.
     pendingLoad = "Coop/" .. name
+    -- Left on purpose, not the bounce of a new world still settling: the guests follow.
+    creatingUntil = 0
     pcall(function() UEHelpers.GetGameInstance():GotoInitialState() end)
     return true
 end
@@ -996,6 +1295,7 @@ function M.newWorldFromGame(name)
     -- world they belong to (a load from the window crashed, 2026-12-09).
     pcall(function() require("mpwindow").beforeTravel() end)
     pendingNew = name
+    creatingUntil = 0
     pcall(function() UEHelpers.GetGameInstance():GotoInitialState() end)
     return true
 end
@@ -1062,7 +1362,7 @@ local function hostSend()
     local n = 0
     for id in pairs(job.targets) do
         if M.players[id] then
-            net.sendTo(id, "worldname", home, worldGen, M.worldId() or "")
+            net.sendTo(id, "worldname", home, worldGen, idAndOrigin())
             net.sendTo(id, "sendfile", path, CLIENT .. ".sav")
             sending[id] = job.name
             n = n + 1
@@ -1143,10 +1443,11 @@ leave = function()
     for _, id in ipairs(gone) do
         if M.onPlayerLeft then pcall(M.onPlayerLeft, id) end
     end
-    role, world, home, hostWorld, joinPeer, M.peerName, M.hostMode, hostCopy = nil, nil, nil, nil, nil, nil, nil, nil
-    hostWorldId = nil
+    role, world, home, hostWorld, joinPeer, M.peerName, M.hostMode = nil, nil, nil, nil, nil, nil, nil
+    CP.forget()
+    hostWorldId, hostOrigin = nil, nil
     firstSave, saveWatch, M.saveResult, nextGen = false, nil, nil, nil
-    queuedSave = nil
+    queuedSave, LV.job, LV.written, M.leaveResult = nil, nil, nil, nil
     wasInMp, onTitleSince, sentName = false, nil, nil
     followHost, staleWorld, joinClock, creatingUntil = false, false, nil, 0
     if M.onLeave then M.onLeave() end
@@ -1383,8 +1684,12 @@ function M.tick()
     end
     if level == MAP then
         inWorldSince = inWorldSince or os.time()
+        if creatingUntil ~= 0 and os.time() - inWorldSince >= CREATED_AFTER then creatingUntil = 0 end
     else
-        inWorldSince = nil
+        inWorldSince, LV.job, LV.written, M.leaveResult = nil, nil, nil, nil
+        -- What this world still had to save is not for the next one: Save pressed, then
+        -- another world loaded, wrote that world into the slot meant for this one.
+        saveWatch, queuedSave = nil, nil
     end
 
     if joining and level == "Empty" then skipWelcome() end
@@ -1409,12 +1714,15 @@ function M.tick()
     if not (role and inWorldSince and os.time() - inWorldSince > 10) then return end
     -- Leaving for another world (loadWorld): world already names the next one,
     -- and a save now would write the old world's state into its file.
-    if pendingLoad then return end
+    if pendingLoad or pendingNew then return end
     local sub = subsystem()
     if not sub then return end
     holdAutosave(true)
     checkSave(sub)
     if queuedSave and not mustWait() and not stillSaving(sub) then M.saveNow(queuedSave) end
+    LV.tick(sub)
+    -- On its way out by now.
+    if pendingLoad or pendingNew then return end
 
     -- The save for the waiting guests is asked for in M.afterNet.
     if saveJob and os.time() - saveJob.at >= 1 and not sub:HasPendingSaveGame() then
@@ -1432,9 +1740,10 @@ function M.tick()
     if role == "guest" and not M.guestSaves then return end
     local since = os.time() - lastSave
     local every = hostEvery()
-    local due = firstSave or (every ~= nil and since >= every)
+    local due = (firstSave and since >= 60) or (every ~= nil and since >= every)
     if role == "guest" then
         due = (hostSaved and since >= 60) or since >= guestEvery() + 30
+        if CP.ask and os.time() - CP.ask.at < CP.WAIT then due = false end
     end
     if due and os.time() - inWorldSince > 60 then
         lastSave, hostSaved = os.time(), false
@@ -1445,6 +1754,7 @@ function M.tick()
         else
             local slot = hostCopy or CLIENT
             local ok, res = pcall(function() return sub:RequestSaveGame("Coop/" .. slot) end)
+            if ok and res and hostCopy then CP.saved() end
             log("saving Coop/%s: %s", slot, ok and tostring(res) or tostring(res))
         end
     end
@@ -1460,7 +1770,8 @@ end
 -- so they would be in neither the file nor the guest's buffer. A backlog that
 -- does not drain is waited for CUT_HOLD s at most.
 function M.afterNet(drained)
-    if role ~= "host" or not next(waiting) or saveJob or pendingLoad then cutHeld = nil return end
+    -- Nor while the host leaves for another world: they get that one.
+    if role ~= "host" or not next(waiting) or saveJob or pendingLoad or pendingNew or LV.job and LV.job.fn then cutHeld = nil return end
     if not (inWorldSince and os.time() - inWorldSince > 10) then return end
     if mustWait() then return end
     if not drained then
@@ -1470,6 +1781,11 @@ function M.afterNet(drained)
     end
     local sub = subsystem()
     if not sub then return end
+    -- The save before may be written since the last tick: its name and lists hang on that
+    -- being seen, and this one takes its place. Still being written, the game would
+    -- refuse this one.
+    checkSave(sub)
+    if stillSaving(sub) then return end
     cutHeld = nil
     -- Everyone waiting now shares this save. Its name (os.date) is a second
     -- past the one before: hostSend waits a second after asking for that.
@@ -1493,7 +1809,7 @@ function M.handle(msg)
     if kind == "hsaved" then
         if fromHost then
             hostSaved = true
-            if role == "guest" and msg[4] and msg[4] ~= "" then hostCopy = copyPrefix(msg[3] ~= "" and msg[3] or M.peerName) .. msg[4] end
+            if role == "guest" and msg[4] and msg[4] ~= "" then CP.heard(copyPrefix(msg[3] ~= "" and msg[3] or M.peerName) .. msg[4]) end
         end
         return true
     elseif kind == "ready" then
@@ -1666,8 +1982,12 @@ function M.handle(msg)
         if fromHost then
             hostWorld = msg[3]
             hostWorldId = (msg[5] or "") ~= "" and msg[5] or nil
+            hostOrigin = msg[6]
             -- Only the one sent with the file has a number (not a rename).
-            if tonumber(msg[4]) then nextGen = tonumber(msg[4]) end
+            if tonumber(msg[4]) then
+                nextGen = tonumber(msg[4])
+                CP.forget()
+            end
         end
         return true
     elseif kind == "savecut" then
@@ -1736,16 +2056,26 @@ function M.handle(msg)
         return true
     elseif kind == "save" then
         local what = msg[3]
-        if what == "world" then M.worlds[#M.worlds + 1] = { name = msg[4], time = tonumber(msg[5]) }
-        elseif what == "sp" then M.spSlots[#M.spSlots + 1] = { index = tonumber(msg[4]), time = tonumber(msg[5]) }
+        if what == "world" then
+            CP.rows[#CP.rows + 1] = { name = msg[4], time = tonumber(msg[5]) }
+        elseif what == "listdone" then
+            M.worlds, CP.rows = CP.rows, {}
+            CP.listed()
+        elseif what == "sp" then CP.sp[#CP.sp + 1] = { index = tonumber(msg[4]), time = tonumber(msg[5]) }
+        elseif what == "spdone" then M.spSlots, CP.sp = CP.sp, {}
         elseif what == "imported" then
             status("imported", msg[4])
             M.refresh()
         elseif what == "renamed" then
             status("renamed", msg[5])
             M.refresh()
-        elseif what == "pruned" then log.debug("autosave %s removed (keeping the %d most recent)", tostring(msg[4]), AUTOSAVES())
+        elseif what == "pruned" then
+            require("pending").drop(msg[4])
+            LV.forget(msg[4])
+            log.debug("autosave %s removed (keeping the %d most recent)", tostring(msg[4]), AUTOSAVES())
         elseif what == "deleted" then
+            -- A slot's own entries went when it was asked for: a new world may be in it by now.
+            if M.isAuto(msg[4]) then LV.forget(msg[4]) end
             status("deleted", msg[4])
             M.refresh()
         elseif what == "error" then status("error", tostring(msg[4])) log.error("save error: %s", tostring(msg[4]))

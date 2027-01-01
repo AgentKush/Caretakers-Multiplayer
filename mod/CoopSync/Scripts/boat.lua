@@ -689,6 +689,26 @@ end
 own.FAR_GAP = 0.09
 own.thinned = 0
 
+-- When the host came back from 5.5 km away the hull read (0, 0) for one to a few
+-- seconds while the boat's level loaded again; sent, the guest's boat, the guest and
+-- everything on deck went to the world's origin, and the guest's game crashed (upstream
+-- 0.2.55, bench 2026-12-12). A step over 20 m is held back for a second, and for as long
+-- as the hull stands at the origin. Not a held boat's pose, nor a state that carries a
+-- take-over (force): that one has to arrive.
+CFG.JUMP_CM, CFG.JUMP_HOLD, CFG.ORIGIN_CM = 2000, 1, 500
+function own.atOrigin(l) return math.abs(l.X) < CFG.ORIGIN_CM and math.abs(l.Y) < CFG.ORIGIN_CM end
+function own.jumped(key, prev, l, st)
+    if not prev then return own.atOrigin(l) end
+    local dx, dy = l.X - prev.l.X, l.Y - prev.l.Y
+    if dx * dx + dy * dy <= CFG.JUMP_CM ^ 2 then return false end
+    if st - prev.t >= CFG.JUMP_HOLD and not own.atOrigin(l) then return false end
+    if not prev.heldBack then
+        prev.heldBack = true
+        log("boat %s: its place jumped %.0f m in one frame (%.0f %.0f), not sent", key, math.sqrt(dx * dx + dy * dy) / 100, l.X, l.Y)
+    end
+    return true
+end
+
 local function sendState(key, actor, driving, force)
     local was = lastSent[key]
     if was and not force and M.peers and M.peers.nearest2 and now() - was.t < own.FAR_GAP
@@ -719,6 +739,7 @@ local function sendState(key, actor, driving, force)
     -- clock at the call the speed of a boat at 9 m/s swung 60-500 cm/s back and forth
     -- every send and was logged as jolts (player report 2026-12-02, 0.2.30).
     local st = M.frameNow()
+    if not h and not force and own.jumped(key, prev, l, st) then return end
     local v, w = measure(key, l, r, st)
     -- tested 2026-11-17: with both players aboard the moored boat it jolts now
     -- and then (the quay jumps for the host). A sudden change of the hull's
@@ -3493,6 +3514,11 @@ function M.tick()
                     if not okH then require("faults").fold("boat-hold", "boat mooring error", errH) end
                 end
                 sendState(key, actor, true, took)
+            elseif own.forced[key] == "pending" and not M.peerControls(key) and usable(key, actor)
+                and own.atOrigin((body(actor) or actor.RootComponent):K2_GetComponentLocation()) then
+                -- Its level is still streaming in (own.jumped): pinned now, the origin would
+                -- go out with the take-over, or be the place it is held at. The others know
+                -- of the take-over already (bclaim).
             elseif not M.peerControls(key) then
                 -- Taken from an owner that went away while the boat was not
                 -- loaded here: pinned now, before the first state goes out.
