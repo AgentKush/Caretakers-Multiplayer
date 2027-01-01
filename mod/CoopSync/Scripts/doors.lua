@@ -167,7 +167,10 @@ M.handMoved = handMoved
 
 local function poll(d, t)
     local w = wantOpen(d.a)
-    if w ~= nil and w ~= d.want then
+    -- Right after a received state was set here (told) a change waits: noted as
+    -- seen, a press within those 0.6 s was never sent and the door stayed
+    -- different for that player.
+    if w ~= nil and w ~= d.want and not (d.told and t < d.told) then
         d.want = w
         local text = w == 1 and "2" or "0"
         -- Within the quiet time the change is the one just received (this
@@ -374,8 +377,12 @@ local function setState(d, text, t)
     local open = text == "1" or text == "2"
     d.want = open and 1 or 0
     d.quiet = t + QUIET
+    d.told = nil
     if d.target then return end
+    d.told = t + QUIET
     d.a:SetDoorState(open and 2 or 0)
+    -- A door that did not take it: as it is, not a press to be told later.
+    d.want = wantOpen(d.a) or d.want
     -- Its state is what the other game wants, not where the door is there: a
     -- motor gate without power wants open and stays shut until power comes
     -- (user 2026-12-17: BP_WarehouseDoor_C, DoorStateDesired 1, DoorState 4,

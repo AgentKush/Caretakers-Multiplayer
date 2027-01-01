@@ -64,6 +64,67 @@ def test_a_received_state_is_not_sent_back(game):
     assert game.eval('sent("doorstate")') == 0
 
 
+def test_a_press_right_after_a_received_state_is_sent(game):
+    # Within 0.6 s of the other's press it was noted as seen and never sent:
+    # shut here, open for everybody else.
+    _setup(game, me=2)
+    game.run('d = addDoor("/Game/A.Door1") doors.flush()')
+    game.clock += 1
+    game.run('doors.handle({ "doorstate", 0, "/Game/A.Door1", "2", from = 1 }) doors.flush()')
+    game.clock += 0.4
+    game.run('d.DoorStateDesired = 0 doors.flush()')
+    for _ in range(5):
+        game.clock += 0.2
+        game.run('doors.flush()')
+    assert game.eval('SENT[1]') == "doorstate|/Game/A.Door1|0" and game.eval('#SENT') == 1
+
+
+def test_a_state_that_comes_while_the_door_glides_is_not_answered(game):
+    _setup(game, me=2)
+    game.run('d = addDoor("/Game/A.Door1") doors.flush()')
+    game.clock += 1
+    game.run('doors.handle({ "doorpos", 0, "/Game/A.Door1", "1.0", from = 1 })')
+    game.run('doors.handle({ "doorstate", 0, "/Game/A.Door1", "2", from = 1 }) doors.flush()')
+    for _ in range(20):
+        game.clock += 0.1
+        game.run('doors.flush()')
+    assert game.eval('sent("doorstate")') == 0
+
+
+def test_nor_is_one_right_after_a_state_the_door_took(game):
+    _setup(game, me=2)
+    game.run('d = addDoor("/Game/A.Door1") doors.flush()')
+    game.clock += 1
+    for msg in ('"doorstate", 0, "/Game/A.Door1", "0"', '"doorpos", 0, "/Game/A.Door1", "0.0"', '"doorstate", 0, "/Game/A.Door1", "2"'):
+        game.run('doors.handle({ %s, from = 1 })' % msg)
+    for _ in range(20):
+        game.run('doors.flush()')
+        game.clock += 0.1
+    assert game.eval('sent("doorstate")') == 0
+
+
+def test_a_state_the_door_takes_from_a_received_position_is_not_told(game):
+    _setup(game, me=2)
+    game.run('d = addDoor("/Game/A.Door1") doors.flush()')
+    game.clock += 1
+    game.run('doors.handle({ "doorpos", 0, "/Game/A.Door1", "1.0", from = 1 }) doors.flush() d.DoorStateDesired = 2')
+    for _ in range(20):
+        game.clock += 0.1
+        game.run('doors.flush()')
+    assert game.eval('sent("doorstate")') == 0
+
+
+def test_a_door_that_does_not_take_a_received_state_does_not_shut_it_for_all(game):
+    _setup(game, me=2)
+    game.run('d = addDoor("/Game/A.Door1") function d:SetDoorState() end doors.flush()')
+    game.clock += 1
+    game.run('doors.handle({ "doorstate", 0, "/Game/A.Door1", "2", from = 1 })')
+    for _ in range(20):
+        game.clock += 0.1
+        game.run('doors.flush()')
+    assert game.eval('sent("doorstate")') == 0
+
+
 def test_a_received_position_glides_instead_of_jumping(game):
     _setup(game, me=2)
     game.run('d = addDoor("/Game/A.Door1") doors.flush()')

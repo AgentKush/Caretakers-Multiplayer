@@ -40,6 +40,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A wind turbine a guest had built on the boat fell off at the host when a shot hit it, and hung upside down through the deck: the host's copy was marked as a loose piece, which the game lets go at any hit (report 20261222-003820).
 - The gyrocopter's engine went out as a guest took off: the host no longer lowers a vehicle's levels while a player drives it (report 20261220-214115).
 
+- A machine another player built on the boat could shove it, up to throwing it into the air: only its main part was joined to the hull. Its other solid parts are joined too.
 - A large crate that fell through the hull of a sailing boat was lost under the sea: it is put back where it last lay.
 - The boat's place was sent as the middle of the map for a moment when its owner came back from far away. Such a jump is now held back.
 
@@ -72,6 +73,7 @@ Network protocol 0.5.10-mp8: all players need this build.
 - A tree's fruit was missing for the others, fell off the branch in their games, or went into another player's backpack when lifted: every game grew its own fruit and shared it as a loose item. A tree now bears in one game only, and its fruit hangs on the others' trees at the size it has grown to (reports 20261221-212837, -213026).
 
 - A fabricator in another player's game could stop in the middle of a job: its short pauses between two pieces are no longer shared, only on and off.
+- A door pressed right after another player had pressed it could stay open for one and shut for the others.
 - Cable sockets hanging on a module that another player removed stayed behind in the world: they now go over to what the module hung on.
 
 #### Start, install and mods
