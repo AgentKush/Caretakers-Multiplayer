@@ -29,7 +29,8 @@ KEEP_CRASHES = 2
 # a player who restarted twice after the problem had lost its logs).
 KEEP_RUNS = 3
 AGENT = "CaretakersMultiplayer (https://github.com/Bemno/Caretakers-Multiplayer)"
-USER_RE = re.compile(r"[A-Za-z]:[\\/]+users[\\/]+[^\\/\s\"'<>|]+", re.I)
+# The name of the folder can have spaces in it: all of it goes, unless no end of it is in sight.
+USER_RE = re.compile(r"[A-Za-z]:[\\/]+users[\\/]+(?:[^\\/:*?\"<>|\r\n\t]{1,64}(?=[\\/\"<>|\r\n]|\Z)|[^\\/\s\"'<>|]+)", re.I)
 # Under Proton the Linux home shows up as Z:\home\<name> or /home/<name>.
 HOME_RE = re.compile(r"(?:[A-Za-z]:)?[\\/]+(?:var[\\/]+)?home[\\/]+[^\\/\s\"'<>|]+", re.I)
 SID_RE = re.compile(r"7656119\d{10}")
@@ -60,6 +61,7 @@ class Paths:
         self.last_dir = os.path.join(reports, "last")
         self.run_dirs = [self.last_dir] + [os.path.join(reports, f"last{i}") for i in range(2, KEEP_RUNS + 1)]
         self.now_dir = os.path.join(reports, "now")
+        self.names_file = os.path.join(reports, "names.json")    # this run's, for a run that is never saved
         self.send_dir = os.path.join(reports, "send")
 
 
@@ -181,9 +183,33 @@ def prune(paths, keep=KEEP_CRASHES):
     return removed
 
 
+def save_names(paths, names):
+    try:
+        os.makedirs(os.path.dirname(paths.names_file), exist_ok=True)
+        with open(paths.names_file, "w", encoding="utf-8") as f:
+            json.dump({"names": sorted(names)}, f)
+    except OSError:
+        pass
+
+
+def take_names(paths):
+    """The names of the run before this one."""
+    try:
+        with open(paths.names_file, encoding="utf-8") as f:
+            names = list(json.load(f)["names"])
+    except (OSError, ValueError, TypeError, KeyError):
+        names = []
+    try:
+        os.remove(paths.names_file)
+    except OSError:
+        pass
+    return names
+
+
 def recover_unsaved(paths):
     """The last run ended without a snapshot (power cut, coopnet killed): its
     logs, moved aside at this start, become last. UE4SS.log is gone by then."""
+    names = take_names(paths)
     prev = [p for p in (paths.coopsync_prev, paths.coopnet_prev) if os.path.exists(p)]
     if not prev:
         return None
@@ -203,7 +229,7 @@ def recover_unsaved(paths):
     for p in prev:
         shutil.copy2(p, paths.last_dir)
     info = {"time": time.time(), "since": None, "exit_code": None, "crashed": True,
-            "crash_dir": None, "sent": False, "partial": True}
+            "crash_dir": None, "sent": False, "partial": True, "names": names}
     with open(os.path.join(paths.last_dir, "info.json"), "w", encoding="utf-8") as f:
         json.dump(info, f)
     return info
@@ -399,6 +425,7 @@ class Sender:
             return
         if args[:1] == ["names"] and len(args) > 1:
             self.names.update(n for n in args[1].split(",") if n)
+            save_names(self.paths, self.names)
             return
         if args[:1] != ["send"] or len(args) < 6:
             return

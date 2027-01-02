@@ -60,7 +60,7 @@ The mod only talks to the other player you choose to play with (through Steam, o
 - for a report about the session you are in: the frame rate, ping and window size, where your character and the boat are, what you hold and what you did in the last 30 seconds
 - after a crash: the game's crash report and crash dumps
 
-Before the logs are sent, these are taken out: the user name in folder paths such as `C:\Users\name`, the names of the players in the session, IP addresses, and the computer and login IDs in crash reports. It is not perfect: of a user name with a space in it only the first word goes, player names of one or two letters stay, and after a crash or power cut a player name can be missed. Steam IDs are replaced by a short code, the same one each time; someone who already knows a Steam ID can tell that it is the same.
+Before the logs are sent, these are taken out: the user name in folder paths such as `C:\Users\name`, the names of the players in the session, IP addresses, and the computer and login IDs in crash reports. It is not perfect: player names of one or two letters stay, part of a user name with a space in it can stay where no folder follows it or on Linux, and a power cut can lose the list of names to take out. Steam IDs are replaced by a short code, the same one each time; someone who already knows a Steam ID can tell that it is the same.
 
 Crash dumps are parts of the game's memory. They cannot be cleaned and can hold personal details such as your Windows user name. In 0.2.99 they go along when they fit, and the other player's logs (and dumps) are sent with yours without a question. The nightly builds of 0.3.00 send dumps only if you tick *Include crash dumps*, and ask the other player first.
 
