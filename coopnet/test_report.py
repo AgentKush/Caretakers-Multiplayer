@@ -305,6 +305,22 @@ def test_scrub_ip_addresses():
     assert report.scrub("version 0.2.14", []) == "version 0.2.14"
 
 
+def test_scrub_ipv6_addresses():
+    for text, clean in (
+            ("from 2001:db8:85a3::8a2e:370:7334.", "from <ip>."),
+            ("[2001:db8::1]:47020", "[<ip>]:47020"),
+            ("2001:db8::1:47020", "<ip>:47020"),
+            ("addr:2001:DB8:0:0:8:800:200C:417A", "addr:<ip>"),
+            ("fe80::1%12: no answer", "<ip>%12: no answer"),
+            ("::ffff:c0a8:114", "<ip>"),
+            ("net 2001:db8::", "net <ip>"),
+            ("64:ff9b::192.0.2.33", "<ip><ip>")):
+        assert report.scrub(text, []) == clean
+    for text in ("[::1]:47020 and [::]", "19:40:47 [INFO]", "2027.01.02-12:30:45:123", "std::dec Foo::Bar AActor::Add Face::Add E::",
+                 "a8:5e:45:12:34:56", "::ffff:127.0.0.1", "version 0.2.14"):
+        assert report.scrub(text, []) == text
+
+
 def test_last_report_scrubs_names_seen_last_session(tmp_path):
     import io
     import zipfile

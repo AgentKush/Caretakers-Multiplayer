@@ -35,6 +35,11 @@ HOME_RE = re.compile(r"(?:[A-Za-z]:)?[\\/]+(?:var[\\/]+)?home[\\/]+[^\\/\s\"'<>|
 SID_RE = re.compile(r"7656119\d{10}")
 CRASH_ID_RE = re.compile(r"<(MachineId|LoginId|EpicAccountId|UserName)>[^<]*</\1>")
 IP_RE = re.compile(r"(?<![\d.])(?!0\.0\.0\.0|127\.)(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+# IPv6: eight groups, or fewer around "::" (not :: and ::1, this computer itself). A clock time has
+# no "::", and a name such as Foo::Bar or Face::Add has no digit. A port after it is kept, as for IPv4.
+_H = "[0-9A-Fa-f]{1,4}"
+IP6_RE = re.compile(rf"(?<![0-9A-Za-z_])(?=[A-Fa-f:]*[0-9])(?:(?:{_H}:){{7}}{_H}|{_H}(?::{_H}){{0,6}}::(?:{_H}(?::{_H}){{0,6}})?|::{_H}(?::{_H}){{1,6}})"
+                    r"(?:(?![0-9A-Za-z_]|:[0-9A-Fa-f:]|\.[0-9])|(?=:[0-9]{1,5}(?![0-9A-Za-z_:])))")
 
 
 class Paths:
@@ -260,6 +265,7 @@ def scrub(text, names):
     text = SID_RE.sub(lambda m: "sid-" + hashlib.sha256(m.group().encode()).hexdigest()[:8], text)
     text = CRASH_ID_RE.sub(r"<\1></\1>", text)
     text = IP_RE.sub("<ip>", text)
+    text = IP6_RE.sub("<ip>", text)
     for i, name in enumerate(names):
         if len(name) >= 3:
             text = text.replace(name, f"<player{i + 1}>")
